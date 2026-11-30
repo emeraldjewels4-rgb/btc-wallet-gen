@@ -398,6 +398,9 @@ check('and the flag accepts one', aclVerdict({ path: 's', user: 'suzig', entries
 const phraseDir = mkdtempSync(join(tmpdir(), 'wallet-phrase-file-'));
 const phraseFile = join(phraseDir, 'seed.txt');
 writeFileSync(phraseFile, `${VECTOR}\n`);
+// A redirect leaves the mode the umask gives it; this case tests the phrase, so
+// set the 0600 the tool asks for instead of inheriting 0644 from a 022 umask.
+if (process.platform !== 'win32') chmodSync(phraseFile, 0o600);
 run = await runWallet(['--restore', '--count', '1', '--phrase-file', phraseFile], '');
 check('--phrase-file restores without stdin', run.code === 0 && run.out.includes(EXPECTED_0), `exit ${run.code}: ${run.out}`);
 check('and prints nothing of the phrase itself', !run.out.includes(VECTOR), run.out);
@@ -482,6 +485,9 @@ if (process.platform === 'win32') {
   );
 }
 
+// The Linux checks above left the file at 0644 to test the refusal; put it back
+// to 0600 so the line-ending check below tests the phrase, not the mode.
+if (process.platform !== 'win32') chmodSync(phraseFile, 0o600);
 writeFileSync(phraseFile, `${VECTOR}\r\n`);
 run = await runWallet(['--restore', '--count', '1', '--phrase-file', phraseFile], '');
 check('a Windows line ending is not part of the phrase', run.code === 0 && run.out.includes(EXPECTED_0), run.out);
