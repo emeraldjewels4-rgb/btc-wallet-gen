@@ -12,7 +12,7 @@ npm install
 npm run build
 ```
 
-**Check:** prints `compiled LoverRiver with solc 0.8.28…` and `runtime bytecode 1.4 KiB`.
+**Check:** prints `compiled LoverRiver with solc 0.8.28…` and `runtime bytecode 2.2 KiB`.
 
 Install the pre-push secret check once per clone. Hooks live outside the working tree (in the hooks directory git reports below), so this is opt-in and must be repeated after a fresh clone:
 
@@ -252,7 +252,7 @@ After each chunk of 500:
 - treasury token balance falls by exactly **3,499,999,500**
 - one sampled holder has 6,999,999
 
-Repeat until 10,004 recipients are paid, or drop `--limit` to run the remainder in one go — transfers are sequential and confirmed one at a time, so a full run takes a few hours.
+Repeat until 10,004 recipients are paid, or drop `--limit` to run the remainder in one go — recipients are sent in batches of up to 500 per transaction, so a full run is a few dozen transactions rather than 10,004.
 
 ## 8. Final state
 
