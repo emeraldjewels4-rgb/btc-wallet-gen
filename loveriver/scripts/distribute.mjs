@@ -5,6 +5,11 @@
 // token so an interrupted run resumes where it stopped instead of sending twice,
 // and a rehearsal on testnet cannot leave mainnet reading as already paid.
 //
+// Transfers are grouped into atomic batches (up to BATCH_SIZE recipients per
+// transaction) via the contract's batchTransfer function, so a run is a handful
+// of transactions instead of one per wallet. A batch either lands in full or
+// not at all, which is what makes the resume logic simple and safe.
+//
 // --rehearsal allows a wallet set that does not account for the whole supply
 // (npm run wallets -- --rehearsal), so the whole path can be run end to end on
 // testnet in seconds. It is refused on mainnet: a partial set there would
@@ -23,6 +28,8 @@ import { loadPrivateKey } from './treasury.mjs';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const shown = (path) => relative(root, path);
 loadEnv(root);
+
+const BATCH_SIZE = 500;
 
 const chains = { bsc, 'bsc-testnet': bscTestnet };
 const chainName = flag('chain', 'bsc');
@@ -103,20 +110,28 @@ function loadState() {
 }
 const state = loadState();
 const pending = recipients.filter((recipient) => !state.sent[recipient.address]);
-const batch = pending.slice(0, limit);
+const toSend = pending.slice(0, limit);
+
+// Group the recipients to send into atomic batches. A batch is at most
+// BATCH_SIZE recipients, so a single transaction stays well under the block
+// gas limit even on a 500-wallet chunk.
+const batches = [];
+for (let i = 0; i < toSend.length; i += BATCH_SIZE) {
+  batches.push(toSend.slice(i, i + BATCH_SIZE));
+}
 
 console.log(`token     ${token.name} (${token.symbol}) at ${tokenAddress ?? '(not deployed yet)'}`);
 console.log(`chain     ${chain.name} (${chain.id})`);
 console.log(`wallets   ${shown(walletDir)} (${admins.source === holders.source ? admins.source : `${admins.source} admins, ${holders.source} holders`})`);
 console.log(`recipients ${recipients.length} (${recipients.length - pending.length} already sent, ${pending.length} pending)`);
+console.log(`batches   ${batches.length} of up to ${BATCH_SIZE} recipients${batches.length === 0 ? ' (nothing to send)' : ''}`);
 console.log(`total     ${planned} base units (${token.totalSupply} tokens)`);
 if (remainder > 0n) {
   console.log(`mode      rehearsal: this set pays ${planned} of ${supply}, ${remainder} stays in the treasury`);
 }
 
 if (!live) {
-  const toSend = batch;
-  console.log(`\ndry run: nothing signed or sent. next ${toSend.length} transfers:`);
+  console.log(`\ndry run: nothing signed or sent. next ${toSend.length} recipients in ${batches.length} batch(es):`);
   for (const recipient of toSend.slice(0, 5)) {
     console.log(`  ${recipient.group.padEnd(6)} ${recipient.address} ${recipient.amount}`);
   }
@@ -162,7 +177,7 @@ const balance = await retry('treasury token balance', () =>
     args: [account.address],
   }),
 );
-const outstanding = batch.reduce((sum, recipient) => sum + recipient.amount, 0n);
+const outstanding = toSend.reduce((sum, recipient) => sum + recipient.amount, 0n);
 if (balance < outstanding) {
   console.error(`treasury holds ${balance}, needs ${outstanding} for this run`);
   process.exit(1);
@@ -176,16 +191,18 @@ let nonce = await retry('nonce', () =>
 );
 let sent = 0;
 
-for (const recipient of batch) {
+for (const batch of batches) {
+  const recipientsArr = batch.map((recipient) => recipient.address);
+  const amountsArr = batch.map((recipient) => recipient.amount);
   try {
     // Same nonce and same arguments on every attempt, so a retry can replace
-    // its own transaction but can never pay the recipient twice.
-    const hash = await retry(`send to ${recipient.address}`, () =>
+    // its own transaction but can never pay a recipient twice.
+    const hash = await retry(`batch of ${batch.length}`, () =>
       walletClient.writeContract({
         address: tokenAddress,
         abi: artifact.abi,
-        functionName: 'transfer',
-        args: [recipient.address, recipient.amount],
+        functionName: 'batchTransfer',
+        args: [recipientsArr, amountsArr],
         account,
         chain,
         nonce,
@@ -197,20 +214,18 @@ for (const recipient of batch) {
     );
     if (receipt.status !== 'success') {
       saveState();
-      console.error(`${recipient.address}: transfer ${hash} reverted; not recorded as sent`);
+      console.error(`batch of ${batch.length} reverted (${hash}); not recorded as sent`);
       console.error(`progress saved in ${shown(statePath)}; rerun --live to resume`);
       process.exit(1);
     }
-    state.sent[recipient.address] = hash;
-    // Recorded after every confirmed transfer: a crash mid-chunk must not pay twice.
+    for (const recipient of batch) state.sent[recipient.address] = hash;
+    // Recorded after every confirmed batch: a crash mid-run must not pay twice.
     saveState();
-    sent += 1;
-    if (sent % 25 === 0 || sent === batch.length) {
-      console.log(`${sent} sent, last ${hash}`);
-    }
+    sent += batch.length;
+    console.log(`${sent} sent, last batch ${hash} (${batch.length} recipients)`);
   } catch (error) {
     saveState();
-    console.error(`stopped at ${recipient.address} after ${sent} transfers: ${error.shortMessage ?? error.message}`);
+    console.error(`stopped after ${sent} transfers: ${error.shortMessage ?? error.message}`);
     console.error(`progress saved in ${shown(statePath)}; rerun --live to resume`);
     process.exit(1);
   }
