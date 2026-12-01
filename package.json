@@ -49,6 +49,6 @@
     "wif": "^5.0.0"
   },
   "devDependencies": {
-    "ganache": "^7.9.2"
+    "hardhat": "^3.23.0"
   }
 }
