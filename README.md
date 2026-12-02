@@ -767,12 +767,14 @@ hand:
 git config core.hooksPath hooks
 ```
 
-CI runs the same scanner over every tracked file, so `git commit --no-verify`
-does not get a key past the branch. The templates stay usable: a path ending in
-`.example` is never treated as a real environment file, `.env.example`'s
-all-zero key and `XXX/YYY/ZZZ` webhook are recognised placeholders, and a phrase
-is exempt only if it is one of the published BIP-39 spec vectors or Hardhat's
-documented dev mnemonic, matched by hash rather than by text.
+CI is the enforcement: the same scanner runs over every tracked file on every
+push and pull request, so a clone that skipped the command above, or a
+`git commit --no-verify`, does not get a key past the branch. The templates stay
+usable: a path ending in `.example` is never treated as a real environment file,
+`.env.example`'s all-zero key and `XXX/YYY/ZZZ` webhook are recognised
+placeholders, and a phrase is exempt only if it is one of the published BIP-39
+spec vectors or Hardhat's documented dev mnemonic, matched by hash rather than
+by text.
 
 ## Verifying before a push
 
