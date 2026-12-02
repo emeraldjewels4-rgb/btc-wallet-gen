@@ -10,20 +10,21 @@
 
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runDir } from './run-dir.mjs';
 import { startFakeSlack } from './fake-slack.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const AUDIT = join(tmpdir(), 'monthly-test-audit.jsonl');
-const EMPTY_AUDIT = join(tmpdir(), 'monthly-test-empty.jsonl');
-const MISSING_AUDIT = join(tmpdir(), 'monthly-test-missing.jsonl');
-const NOFEE_AUDIT = join(tmpdir(), 'monthly-test-nofee.jsonl');
-const WEBHOOK_FILE = join(tmpdir(), 'monthly-test-webhook.txt');
-const MISSING_WEBHOOK_FILE = join(tmpdir(), 'monthly-test-webhook-missing.txt');
-const SKIP_STATE = join(tmpdir(), 'monthly-test-skip-state.json');
-const STATE = join(tmpdir(), 'monthly-test-state.json');
+const DIR = runDir('monthly-test');
+const AUDIT = join(DIR, 'audit.jsonl');
+const EMPTY_AUDIT = join(DIR, 'empty.jsonl');
+const MISSING_AUDIT = join(DIR, 'missing.jsonl');
+const NOFEE_AUDIT = join(DIR, 'nofee.jsonl');
+const WEBHOOK_FILE = join(DIR, 'webhook.txt');
+const MISSING_WEBHOOK_FILE = join(DIR, 'webhook-missing.txt');
+const SKIP_STATE = join(DIR, 'skip-state.json');
+const STATE = join(DIR, 'state.json');
 
 let failures = 0;
 function check(label, condition, detail = '') {

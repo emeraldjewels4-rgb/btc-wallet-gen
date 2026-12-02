@@ -14,10 +14,10 @@
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
+import { runDir } from './run-dir.mjs';
 import * as bitcoin from 'bitcoinjs-lib';
 import * as ecc from 'tiny-secp256k1';
 import { ECPairFactory } from 'ecpair';
@@ -27,8 +27,9 @@ const ECPair = ECPairFactory(ecc);
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const NETWORK = bitcoin.networks.regtest;
 const FEE_RATE = 5;
-const AUDIT = join(tmpdir(), 'btc-refill-rehearsal-audit.jsonl');
-const DRY_AUDIT = join(tmpdir(), 'btc-refill-rehearsal-dry.jsonl');
+const DIR = runDir('btc-refill-rehearsal');
+const AUDIT = join(DIR, 'audit.jsonl');
+const DRY_AUDIT = join(DIR, 'dry.jsonl');
 // The spend anchor beside each log. The rehearsal resets the ledger, so a
 // leftover anchor from an earlier run must go too - otherwise the run is
 // refused for contradicting a log that was deliberately reset.

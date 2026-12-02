@@ -10,17 +10,18 @@
 
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createPublicClient, defineChain, formatEther, http } from 'viem';
 import { startFakeSlack } from './fake-slack.mjs';
 import { chainAccount, startChain } from './local-chain.mjs';
+import { runDir } from './run-dir.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CHAIN_ID = 31337;
-const AUDIT = join(tmpdir(), 'refill-rehearsal-audit.jsonl');
-const DRY_AUDIT = join(tmpdir(), 'refill-rehearsal-dry.jsonl');
+const DIR = runDir('refill-rehearsal');
+const AUDIT = join(DIR, 'audit.jsonl');
+const DRY_AUDIT = join(DIR, 'dry.jsonl');
 // The spend anchor beside each log. The rehearsal starts from a clean ledger, so
 // a leftover anchor from an earlier run must go too - otherwise the run is
 // refused for contradicting a log that was deliberately reset.

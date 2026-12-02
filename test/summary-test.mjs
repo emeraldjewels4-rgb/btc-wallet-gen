@@ -9,9 +9,9 @@
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runDir } from './run-dir.mjs';
 import * as bitcoin from 'bitcoinjs-lib';
 import * as ecc from 'tiny-secp256k1';
 import { ECPairFactory } from 'ecpair';
@@ -19,8 +19,9 @@ import { startFakeSlack } from './fake-slack.mjs';
 
 const ECPair = ECPairFactory(ecc);
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const AUDIT = join(tmpdir(), 'summary-test-audit.jsonl');
-const STATE = join(tmpdir(), 'summary-test-state.json');
+const DIR = runDir('summary-test');
+const AUDIT = join(DIR, 'audit.jsonl');
+const STATE = join(DIR, 'state.json');
 const ONE_ETH = '0xde0b6b3a7640000';
 
 let failures = 0;
@@ -144,7 +145,7 @@ try {
   check('--force posts again', run.code === 0 && slack.messages.length === 2, `exit ${run.code}, messages ${slack.messages.length}`);
 
   console.log('\n== no-webhook skip logs once per day ==');
-  const skipState = join(tmpdir(), `summary-test-skip-${Date.now()}.json`);
+  const skipState = join(DIR, `skip-${Date.now()}.json`);
   run = await runSummary([...base, '--post', '--state', skipState]);
   const skipFirst = run.out;
   check('first skip exits 0 and explains why', run.code === 0 && /no webhook configured/.test(skipFirst), skipFirst.trim());

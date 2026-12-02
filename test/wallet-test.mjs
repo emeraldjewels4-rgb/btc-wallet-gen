@@ -25,6 +25,7 @@ import {
 } from '../descriptor.mjs';
 import { readPermissionVerdict } from '../file-permissions.mjs';
 import { tmpdir } from 'node:os';
+import { runDir } from './run-dir.mjs';
 import { spendProof } from '../spend-check.mjs';
 import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -68,10 +69,11 @@ function check(label, condition, detail = '') {
 
 // A successful --expect-file writes a timestamp, which must not land in the
 // repository's own state file: every run is pointed at a scratch one instead.
-const TEST_STATE = join(tmpdir(), `wallet-test-verify-state-${process.pid}.json`);
+const RUN_DIR = runDir('wallet-test');
+const TEST_STATE = join(RUN_DIR, 'verify-state.json');
 // A drill now appends to the treasury audit log as well, which must not be the
 // repository's own: each run is pointed at a scratch log beside the state.
-const TEST_AUDIT = join(tmpdir(), `wallet-test-audit-${process.pid}.jsonl`);
+const TEST_AUDIT = join(RUN_DIR, 'audit.jsonl');
 
 function runWallet(args, input = '', env = {}) {
   let full = args.includes('--verify-state') ? args : ['--verify-state', TEST_STATE, ...args];

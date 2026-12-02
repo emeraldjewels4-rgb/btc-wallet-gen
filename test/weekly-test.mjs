@@ -10,20 +10,21 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runDir } from './run-dir.mjs';
 import { startFakeSlack } from './fake-slack.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const AUDIT = join(tmpdir(), 'weekly-test-audit.jsonl');
-const EMPTY_AUDIT = join(tmpdir(), 'weekly-test-empty.jsonl');
-const NOFEE_AUDIT = join(tmpdir(), 'weekly-test-nofee.jsonl');
-const WEBHOOK_FILE = join(tmpdir(), 'weekly-test-webhook.txt');
-const MISSING_WEBHOOK_FILE = join(tmpdir(), 'weekly-test-webhook-missing.txt');
-const MISSING_AUDIT = join(tmpdir(), 'weekly-test-missing.jsonl');
-const STATE = join(tmpdir(), 'weekly-test-state.json');
-const WALLET_STATE = join(tmpdir(), 'weekly-test-wallet-state.json');
+const DIR = runDir('weekly-test');
+const AUDIT = join(DIR, 'audit.jsonl');
+const EMPTY_AUDIT = join(DIR, 'empty.jsonl');
+const NOFEE_AUDIT = join(DIR, 'nofee.jsonl');
+const WEBHOOK_FILE = join(DIR, 'webhook.txt');
+const MISSING_WEBHOOK_FILE = join(DIR, 'webhook-missing.txt');
+const MISSING_AUDIT = join(DIR, 'missing.jsonl');
+const STATE = join(DIR, 'state.json');
+const WALLET_STATE = join(DIR, 'wallet-state.json');
 const DAY = 24 * 60 * 60 * 1000;
 
 let failures = 0;
@@ -219,7 +220,7 @@ try {
   check('totals only the recorded fees', /2 refills, 0\.005 ETH, fees 0\.0001 ETH \(1 unknown\)/.test(run.out), run.out);
 
   console.log('\n== no-webhook skip logs once per week ==');
-  const skipState = join(tmpdir(), `weekly-test-skip-${Date.now()}.json`);
+  const skipState = join(DIR, `skip-${Date.now()}.json`);
   run = await runWeekly([...base, '--post', '--state', skipState]);
   const skipFirst = run.out;
   check('first skip exits 0 and explains why', run.code === 0 && /no webhook configured/.test(skipFirst), skipFirst.trim());
@@ -240,7 +241,7 @@ try {
 
   // A current state pins the record it verified; these fixtures use that so they
   // exercise the age line rather than the "never pinned" caveat.
-  const recordPath = join(tmpdir(), 'weekly-test-record.txt');
+  const recordPath = join(DIR, 'record.txt');
   const digest = (text) => `sha256:${createHash('sha256').update(text).digest('hex')}`;
   const recordText = 'address #0: bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu\n';
   // A drill writes the state and an audit entry with one timestamp; the readers
