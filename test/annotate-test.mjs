@@ -71,16 +71,6 @@ const escaped = await run(call('scan: keys, wrong', 'bad 50% key\nsecond line'),
 });
 check('the command is written to stdout', escaped.out.trim() === ESCAPED_LINE, JSON.stringify(escaped.out));
 check(
-  'a colon and a comma in the title are escaped',
-  escaped.out.includes('title=scan%3A keys%2C wrong'),
-  JSON.stringify(escaped.out),
-);
-check(
-  'a percent sign and a newline in the detail are escaped',
-  escaped.out.includes('::bad 50%25 key%0Asecond line'),
-  JSON.stringify(escaped.out),
-);
-check(
   'the annotation stays on one line',
   escaped.out.trim().split('\n').length === 1,
   JSON.stringify(escaped.out),
