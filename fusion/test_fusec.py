@@ -251,8 +251,8 @@ class TestCodegen(unittest.TestCase):
     def test_functions(self):
         sol = self._sol()
         self.assertIn("function _checkCap(uint256 amount) public", sol)
-        self.assertIn("function batchPayReward(address[] recipients, uint256[] amounts) public returns (uint256)", sol)
-        self.assertIn("function report(uint256 paid, uint256 total) public returns (string)", sol)
+        self.assertIn("function batchPayReward(address[] calldata recipients, uint256[] calldata amounts) public returns (uint256)", sol)
+        self.assertIn("function report(uint256 paid, uint256 total) public returns (string memory)", sol)
 
     def test_require(self):
         sol = self._sol()
@@ -270,7 +270,7 @@ class TestCodegen(unittest.TestCase):
 
     def test_template_literal(self):
         sol = self._sol()
-        self.assertIn('string(abi.encodePacked("paid ", Strings.toString(paid)', sol)
+        self.assertIn('string(abi.encodePacked("paid ", _toString(paid)', sol)
 
     def test_emit(self):
         sol = self._sol()

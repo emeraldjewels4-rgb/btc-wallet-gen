@@ -58,3 +58,29 @@ jobs:
       - name: Run loveriver contract tests
         working-directory: loveriver
         run: npm test
+
+  fusion:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Run Fusion tests
+        run: python3 fusion/test_fusec.py
+
+      - name: Set up Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+
+      - name: Generate Solidity from distribute.fuse
+        run: python3 fusion/fusec.py --solidity fusion/examples/distribute.fuse > /tmp/distribute.sol
+
+      - name: Compile generated Solidity with solc
+        run: npx --yes solc@0.8.25 --bin --abi /tmp/distribute.sol

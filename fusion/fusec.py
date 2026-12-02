@@ -813,8 +813,7 @@ class SolidityGenerator:
         self.scope_stack = []
 
     def generate(self, ast):
-        lines = ["// SPDX-License-Identifier: MIT", "pragma solidity ^0.8.20;", "",
-                 'import "@openzeppelin/contracts/utils/Strings.sol";', ""]
+        lines = ["// SPDX-License-Identifier: MIT", "pragma solidity ^0.8.20;", ""]
         for node in ast.get("body", []):
             if node.get("kind") == "Contract":
                 lines.append(self.gen_contract(node))
@@ -836,6 +835,21 @@ class SolidityGenerator:
         if kind == "MappingType":
             return f"mapping({self.sol_type(tnode.get('key'))} => {self.sol_type(tnode.get('value'))})"
         return "uint256"
+
+    def _is_reference(self, tnode):
+        if not isinstance(tnode, dict):
+            return False
+        if tnode.get("kind") == "ArrayType":
+            return True
+        if tnode.get("kind") == "NamedType" and tnode.get("name") == "string":
+            return True
+        return False
+
+    def ref_type(self, tnode, location):
+        base = self.sol_type(tnode)
+        if self._is_reference(tnode):
+            return f"{base} {location}"
+        return base
 
     def lookup_type(self, name):
         for scope in reversed(self.scope_stack):
@@ -979,6 +993,8 @@ class SolidityGenerator:
             body_lines.append("\n".join(ctor_lines))
         # Helper for the Fusion `sum(...)` builtin.
         body_lines.append("function _sum(uint256[] calldata arr) internal pure returns (uint256) {\n    uint256 s = 0;\n    for (uint256 i = 0; i < arr.length; i++) {\n        s += arr[i];\n    }\n    return s;\n}")
+        # Helper for rendering uint256 in template literals.
+        body_lines.append("function _toString(uint256 value) internal pure returns (string memory) {\n    if (value == 0) { return \"0\"; }\n    uint256 temp = value;\n    uint256 digits;\n    while (temp != 0) { digits++; temp /= 10; }\n    bytes memory buffer = new bytes(digits);\n    while (value != 0) {\n        digits -= 1;\n        buffer[digits] = bytes1(uint8(48 + uint256(value % 10)));\n        value /= 10;\n    }\n    return string(buffer);\n}")
         self.scope_stack.pop()
         body = self.indent("\n".join(body_lines))
         return f"contract {node['name']} {{\n{body}\n}}"
@@ -1008,13 +1024,13 @@ class SolidityGenerator:
 
     def gen_fn(self, node):
         name = node["name"]
-        params = ", ".join(f"{self.sol_type(p.get('type'))} {p['name']}" for p in node.get("params", []))
+        params = ", ".join(f"{self.ref_type(p.get('type'), 'calldata')} {p['name']}" for p in node.get("params", []))
         fscope = {}
         for p in node.get("params", []):
             fscope[p["name"]] = p.get("type")
         self.scope_stack.append(fscope)
         ret = node.get("returnType")
-        ret_str = f" returns ({self.sol_type(ret)})" if ret else ""
+        ret_str = f" returns ({self.ref_type(ret, 'memory')})" if ret else ""
         body_lines = [self.gen_stmt(s) for s in node.get("body", [])]
         body = "\n".join(body_lines)
         self.scope_stack.pop()
@@ -1209,7 +1225,7 @@ class SolidityGenerator:
                 if t == "string":
                     parts.append(code)
                 else:
-                    parts.append(f"Strings.toString({code})")
+                    parts.append(f"_toString({code})")
         return f"string(abi.encodePacked({', '.join(parts)}))"
 
 
