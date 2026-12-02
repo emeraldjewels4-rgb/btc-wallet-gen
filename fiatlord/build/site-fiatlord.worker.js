@@ -219,6 +219,7 @@ const FRESH_MS = 10_000;
 const UPSTREAM_TIMEOUT_MS = 6_000;
 
 const PRICES_PATH = "/api/coinspot/prices";
+const LOVER_PATH = "/api/lover/supply";
 const API_PREFIX = "/api/";
 // The dashboard puts `error` straight in front of the user, so it has to read as
 // a sentence: "not implemented" looked like a bug report rather than an answer.
@@ -510,6 +511,30 @@ function withCacheHeaders(response, path) {
   });
 }
 
+// Read-only totalSupply for the LOVER token (BEP-20 on BSC). Uses env.LOVER_RPC_URL
+// (or env.BSC_RPC_URL) and env.LOVER_CONTRACT_ADDRESS; with either missing it
+// answers 503 rather than guessing. No private key is ever held here.
+async function loverSupplyRoute(env) {
+  const rpc = env?.LOVER_RPC_URL || env?.BSC_RPC_URL;
+  const contract = env?.LOVER_CONTRACT_ADDRESS;
+  if (!rpc || !contract) {
+    return json({ ok: false, error: "LOVER integration not configured" }, 503);
+  }
+  try {
+    const res = await fetch(rpc, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_call", params: [{ to: contract, data: "0x18160ddd" }, "latest"] }),
+    });
+    const payload = await res.json();
+    if (payload?.error) throw new Error(payload.error.message || "rpc error");
+    const totalSupply = parseInt(payload.result, 16);
+    return json({ ok: true, contract, totalSupply, fetchedAt: Date.now() });
+  } catch (error) {
+    return json({ ok: false, error: String(error?.message || error).slice(0, 160) }, 502);
+  }
+}
+
 export default {
   async fetch(request, env, ctx) {
     const { pathname } = new URL(request.url);
@@ -521,6 +546,13 @@ export default {
     if (path === VERSION_PATH || path === `${VERSION_PATH}/`) {
       try {
         return await versionRoute(request, env);
+      } catch {
+        return json({ ok: false, error: "internal error" }, 500);
+      }
+    }
+    if (path === LOVER_PATH || path === `${LOVER_PATH}/`) {
+      try {
+        return await loverSupplyRoute(env);
       } catch {
         return json({ ok: false, error: "internal error" }, 500);
       }

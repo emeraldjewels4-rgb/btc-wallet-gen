@@ -86,6 +86,36 @@ def bridged_rows():
     return record.get("deployments", [])
 
 
+def lover_rows():
+    """The LOVER token (BEP-20 on BSC) deployment record, if present.
+
+    Reads loveriver's deployment file (path from LOVER_DEPLOYMENT_FILE, or the
+    in-tree copy). Returns None when nothing is configured, so the mirror
+    simply omits the table rows rather than failing."""
+    import os
+    path = os.environ.get("LOVER_DEPLOYMENT_FILE")
+    candidates = [path] if path else []
+    candidates += [
+        os.path.join(HERE, "..", "loveriver", "deployments", "97.json"),
+        os.path.join(HERE, "loveriver", "deployments", "97.json"),
+    ]
+    for candidate in candidates:
+        if not candidate:
+            continue
+        record = load(candidate)
+        if isinstance(record, dict):
+            address = record.get("address") or record.get("contract")
+            if address:
+                return {
+                    "chain": "bsc-testnet",
+                    "chainId": 97,
+                    "contract": address,
+                    "totalSupply": "69999999991000000000000000000",
+                    "treasury": record.get("treasury"),
+                }
+    return None
+
+
 def check():
     """Cross-check the records. Returns a list of (ok, message) findings."""
     findings = []
@@ -201,6 +231,7 @@ def build_feed():
             }
             for row in bridged_rows()
         ],
+        "lover": lover_rows(),
     }
     provenance = load(PROVENANCE)
     if provenance is not None:
@@ -280,6 +311,16 @@ def build_sql(feed):
         "  note VARCHAR(255) NOT NULL",
         ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;",
         "",
+        "CREATE TABLE IF NOT EXISTS lover_token_state (",
+        "  contract_address CHAR(42) NOT NULL PRIMARY KEY,",
+        "  chain VARCHAR(32) NOT NULL,",
+        "  chain_id INT UNSIGNED NOT NULL,",
+        "  total_supply DECIMAL(65,0) NOT NULL,",
+        "  treasury CHAR(42) NULL,",
+        "  recorded_at BIGINT UNSIGNED NOT NULL,",
+        "  UNIQUE KEY uq_lover_token_chain (chain)",
+        ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;",
+        "",
         "CREATE OR REPLACE VIEW x10_mined_supply AS",
         "  SELECT chain, COUNT(*) AS solutions, SUM(reward) AS minted",
         "  FROM x10_mined_solutions GROUP BY chain;",
@@ -354,6 +395,24 @@ def build_sql(feed):
             "minted_per_chain=VALUES(minted_per_chain), block_number=VALUES(block_number), "
             "deploy_tx=VALUES(deploy_tx), mint_count=VALUES(mint_count);"
         )
+
+    lover = feed.get("lover")
+    if lover:
+        values = [
+            q(lover["contract"]),
+            q(lover["chain"]),
+            num(lover["chainId"]),
+            num(lover["totalSupply"]),
+            q(lover["treasury"]) if lover.get("treasury") else "NULL",
+            num(int(time.time())),
+        ]
+        lines.append(
+            "INSERT INTO lover_token_state (contract_address, chain, chain_id, total_supply, treasury, recorded_at) "
+            f"VALUES ({', '.join(values)}) "
+            "ON DUPLICATE KEY UPDATE chain=VALUES(chain), chain_id=VALUES(chain_id), "
+            "total_supply=VALUES(total_supply), treasury=VALUES(treasury), recorded_at=VALUES(recorded_at);"
+        )
+        lines.append("")
 
     lines.append(
         "INSERT INTO x10_mirror_runs (feed_sha256, generated_at, solution_count, note) "

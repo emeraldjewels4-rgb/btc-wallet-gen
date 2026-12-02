@@ -36,7 +36,43 @@ import x10_fuse
 
 MDC = "0x8907169F11a724b01a4FE84CBF6719A635Ab507B"
 TOTAL_SUPPLY_SELECTOR = "0x18160ddd"
+LOVER_TOTAL_SUPPLY_SELECTOR = "0x18160ddd"
+LOVER_EXPECTED_SUPPLY = 69_999_999_991 * 10 ** 18
 MIN_CONTACTS = 3
+
+
+def lover_settings():
+    """LOVER token integration is optional: without an address/RPC the check is
+    skipped rather than failing, so a host that has not wired it up stays healthy."""
+    import os
+    address = os.environ.get("LOVER_CONTRACT_ADDRESS")
+    rpc = os.environ.get("LOVER_RPC_URL") or os.environ.get("BSC_RPC_URL")
+    # Fall back to loveriver's deployment record if it is present in the tree.
+    if not address:
+        import json
+        for candidate in ("../loveriver/deployments/97.json", "loveriver/deployments/97.json"):
+            try:
+                with open(candidate, encoding="utf-8") as fh:
+                    record = json.load(fh)
+                address = record.get("address") or record.get("contract")
+                if address:
+                    break
+            except (OSError, ValueError, KeyError):
+                continue
+    return (rpc, address)
+
+
+def lover_rpc_call(rpc_url, to, data):
+    import json as _json
+    import urllib.request
+    body = _json.dumps({"jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [{"to": to, "data": data}, "latest"]}).encode()
+    request = urllib.request.Request(rpc_url, data=body, headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=15) as response:
+        payload = _json.loads(response.read().decode("utf-8", "replace"))
+    if payload.get("error"):
+        raise RuntimeError(payload["error"].get("message", "rpc error"))
+    raw = payload.get("result")
+    return int(raw, 16) if isinstance(raw, str) else None
 
 
 def log(action, detail, ok):
@@ -129,12 +165,29 @@ def check_mirror():
     return good, f"mirror {mirrored} recorded {recorded}"
 
 
+def check_lover():
+    """Read-only totalSupply check against the LOVER token (BEP-20 on BSC)."""
+    rpc_url, address = lover_settings()
+    if not rpc_url or not address:
+        print("  lover     : skipped (set LOVER_RPC_URL and LOVER_CONTRACT_ADDRESS, or ship loveriver/deployments/97.json)")
+        return True, "lover skipped (not configured)"
+    try:
+        on_chain = lover_rpc_call(rpc_url, address, LOVER_TOTAL_SUPPLY_SELECTOR)
+    except Exception as exc:
+        print(f"  lover     : unreadable ({exc})")
+        return False, f"lover unreadable: {exc}"
+    good = on_chain == LOVER_EXPECTED_SUPPLY and on_chain is not None
+    print(f"  lover     : totalSupply {on_chain if on_chain is not None else 'unreadable'} vs expected {LOVER_EXPECTED_SUPPLY}")
+    return good, f"lover {on_chain} expected {LOVER_EXPECTED_SUPPLY}"
+
+
 def one_pass():
     print(f"pass at {time.strftime('%Y-%m-%d %H:%M:%S')}")
     results = [check_drift()]
     results.append(check_endpoints())
     results.append(check_chain())
     results.append(check_mirror())
+    results.append(check_lover())
     healthy = all(ok for ok, _ in results)
     detail = "; ".join(text for _, text in results)
     print(f"  verdict   : {'healthy' if healthy else 'FAULT'} — {detail[:200]}")
