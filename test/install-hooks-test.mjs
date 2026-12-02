@@ -17,6 +17,7 @@ import { accessSync, chmodSync, constants, copyFileSync, mkdirSync, mkdtempSync,
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { annotateFailure } from './annotate.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
 const INSTALLER = join(REPO, 'install-hooks.mjs');
@@ -30,6 +31,7 @@ function check(name, ok, detail = '') {
     passed += 1;
   } else {
     console.log(`  FAIL  ${name}${detail ? ` -> ${detail}` : ''}`);
+    annotateFailure(name, detail);
     failures.push(detail ? `${name}: ${detail}` : name);
   }
 }
