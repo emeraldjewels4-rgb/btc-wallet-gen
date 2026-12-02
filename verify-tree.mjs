@@ -7,6 +7,12 @@
  * working tree can influence the run - no ignored files, no uncommitted edits,
  * no existing node_modules - so a pass means the commit is self-contained.
  *
+ * The clone is then checked out at HEAD's commit id and the result is asserted.
+ * A clone follows whatever HEAD its source advertises, so naming the id makes
+ * the verified tree explicitly the requested commit, and a clone that cannot
+ * produce that commit (a shallow or partial source, say) fails loudly here
+ * instead of being tested and reported as a pass.
+ *
  * Usage:
  *   npm run verify:tree
  *   node verify-tree.mjs --keep    # leave the clone for inspection
@@ -121,13 +127,35 @@ function main() {
     log('note: the working tree has changes; only HEAD is being verified');
   }
 
+  // Clone this repository's objects, then check out the commit by id rather
+  // than trusting the clone to land on it. HEAD is the commit under test, so
+  // the id is named here and the result is compared afterwards: a clone that
+  // produced anything else fails at this point rather than being tested.
+  const headId = git(ROOT, ['rev-parse', 'HEAD']).trim();
   const dest = mkdtempSync(join(tmpdir(), 'treasury-verify-'));
-  log(`cloning HEAD into ${dest}`);
+  log(`cloning HEAD ${headId.slice(0, 7)} into ${dest}`);
 
-  const cloneStatus = run('git', ['clone', '--quiet', '--no-hardlinks', ROOT, dest], ROOT, 'git clone');
+  const cloneStatus = run(
+    'git',
+    ['clone', '--quiet', '--no-hardlinks', '--no-checkout', ROOT, dest],
+    ROOT,
+    'git clone',
+  );
   if (cloneStatus !== 0) {
     rmSync(dest, { recursive: true, force: true });
     fail('could not clone the repository', 2);
+  }
+
+  const checkoutStatus = run('git', ['checkout', '--quiet', '--detach', headId], dest, `git checkout ${headId.slice(0, 7)}`);
+  if (checkoutStatus !== 0) {
+    rmSync(dest, { recursive: true, force: true });
+    fail(`the clone does not contain ${headId}, so HEAD cannot be verified from it`, 2);
+  }
+
+  const clonedHead = git(dest, ['rev-parse', 'HEAD']).trim();
+  if (clonedHead !== headId) {
+    rmSync(dest, { recursive: true, force: true });
+    fail(`the clone is at ${clonedHead}, not ${headId}; refusing to verify the wrong commit`, 2);
   }
 
   const head = git(dest, ['rev-parse', '--short', 'HEAD']).trim();
