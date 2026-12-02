@@ -325,6 +325,20 @@ def build_sql(feed):
         "  UNIQUE KEY uq_lover_token_chain (chain)",
         ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;",
         "",
+        "CREATE TABLE IF NOT EXISTS lover_token_events (",
+        "  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,",
+        "  tx_hash CHAR(66) NOT NULL,",
+        "  block_number BIGINT UNSIGNED NOT NULL,",
+        "  log_index INT UNSIGNED NOT NULL,",
+        "  event_name VARCHAR(32) NOT NULL,",
+        "  from_address CHAR(42) NULL,",
+        "  to_address CHAR(42) NULL,",
+        "  amount DECIMAL(65,0) NULL,",
+        "  UNIQUE KEY uq_lover_event (tx_hash, log_index),",
+        "  KEY idx_block (block_number),",
+        "  KEY idx_event (event_name)",
+        ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;",
+        "",
         "CREATE OR REPLACE VIEW x10_mined_supply AS",
         "  SELECT chain, COUNT(*) AS solutions, SUM(reward) AS minted",
         "  FROM x10_mined_solutions GROUP BY chain;",
@@ -417,6 +431,32 @@ def build_sql(feed):
             "total_supply=VALUES(total_supply), treasury=VALUES(treasury), recorded_at=VALUES(recorded_at);"
         )
         lines.append("")
+
+    # Optional: per-transaction LOVER events from a JSONL file (LOVER_EVENTS_FILE).
+    events_path = os.environ.get("LOVER_EVENTS_FILE")
+    if events_path and os.path.exists(events_path):
+        try:
+            with open(events_path, encoding="utf-8") as fh:
+                event_rows = [json.loads(line) for line in fh if line.strip()]
+        except (OSError, ValueError):
+            event_rows = []
+        for ev in event_rows:
+            values = [
+                q(ev.get("tx_hash", "")),
+                num(ev.get("block_number", 0)),
+                num(ev.get("log_index", 0)),
+                q(ev.get("event_name", "")),
+                q(ev.get("from_address")) if ev.get("from_address") else "NULL",
+                q(ev.get("to_address")) if ev.get("to_address") else "NULL",
+                (num(ev["amount"]) if ev.get("amount") is not None else "NULL"),
+            ]
+            lines.append(
+                "INSERT IGNORE INTO lover_token_events "
+                "(tx_hash, block_number, log_index, event_name, from_address, to_address, amount) "
+                f"VALUES ({', '.join(values)});"
+            )
+        if event_rows:
+            lines.append("")
 
     lines.append(
         "INSERT INTO x10_mirror_runs (feed_sha256, generated_at, solution_count, note) "
