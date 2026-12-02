@@ -721,7 +721,8 @@ The chain is:
   extended private key, and a tracked real `.env` file. The BIP-39 spec vectors,
   Hardhat's dev mnemonic and `*.example` templates are exempt. Provider-recognised
   shapes - PEM blocks, Slack tokens and webhooks, `0x` 32-byte keys - are left to
-  GitHub's secret scanning and push protection
+  GitHub's secret scanning and push protection, which only apply once both are
+  enabled for the repository
 - `npm run verify:tree` - clone HEAD into a temp directory, `npm ci` from the committed
   lockfile and run the whole suite there, so ignored files and uncommitted edits cannot
   influence the result; `--strict` refuses to run on a dirty tree and `--keep` leaves the
@@ -769,7 +770,8 @@ dev mnemonic, matched by hash rather than by text.
 The scanner deliberately stops at the wallet material nothing else recognises.
 PEM private keys, Slack tokens and webhooks, and `0x` 32-byte hex keys are left
 to GitHub's secret scanning and push protection, which block the push itself and
-can check a match against the provider, rather than the next CI run.
+can check a match against the provider, rather than the next CI run - a gain that
+only exists once both are enabled for the repository.
 
 ## Verifying before a push
 
