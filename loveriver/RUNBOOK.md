@@ -1,6 +1,6 @@
 # loveriver go-live runbook
 
-Taking `LOVER` (fixed supply **69,999,999,991**, 5 admins + 9,999 holders) from this repo to BNB Smart Chain. Testnet first, always — the contract has no owner, no mint and no rescue function, so a mistake on mainnet is permanent.
+Taking `LOVER` (mint-on-demand, no fixed supply; 5 admins + 9,999 holders) from this repo to BNB Smart Chain. Testnet first, always — the contract is operator-gated (owner = treasury) with unlimited mint-on-demand, so a compromised treasury key can mint unlimited supply; a mistake on mainnet is permanent.
 
 All commands run from `loveriver/`.
 
@@ -95,7 +95,7 @@ npm run deploy -- --chain bsc-testnet --live
 
 **Check:**
 - dry run shows the right `deployer`/`treasury` and `BNB Smart Chain Testnet (97)`
-- live run prints `verified name=loveriver symbol=LOVER decimals=18 supply=69999999991000000000000000000`
+- live run prints `verified name=loveriver symbol=LOVER decimals=18 supply=0` (mint-on-demand: supply starts at zero)
 - `deployments/97.json` exists
 - <https://testnet.bscscan.com/token/ADDRESS> shows total supply 69,999,999,991 held by one address (token indexing can lag a minute)
 
@@ -287,6 +287,6 @@ The `mode` line says how it reads balances: `multicall3 at 0xcA11…` normally, 
 - **A `batchTransfer` reverts:** no recipient in that batch was paid (the batch is atomic), so the state file is unchanged and the same recipients stay pending. Split the pending set into smaller batches, rerun, and compare the failing subset against `npm run audit` output to find the bad address (zero address, or a transfer that would overflow); fix or drop it, then return to the 500 cap. Do not raise `BATCH_SIZE` to work around it — the 500 cap is measured at ~12.8M gas against a ~30M block limit.
 - **Transaction stuck:** wait for it to confirm or replace it at the same nonce before rerunning; the script re-reads the nonce from `pending` at the start of each run.
 - **Wrong balance arithmetic:** stop and compare the state file against the explorer before sending anything else.
-- **Anything else on mainnet:** there is no owner, pause or rescue. Tokens already sent cannot be pulled back — this is why steps 1–3 exist.
+- **Anything else on mainnet:** the treasury key is the operator and can mint unlimited supply; tokens already minted cannot be pulled back — this is why steps 1–3 exist and why the treasury key must be retired after launch.
 
 After launch, retire the treasury key: it sat in `.env` on this machine, so treat it as hot and move any remaining BNB out.

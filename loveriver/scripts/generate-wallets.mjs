@@ -25,19 +25,10 @@ const { adminAmount, holderAmount } = token.allocation;
 const adminCount = rehearsal ? 2 : token.allocation.adminCount;
 const holderCount = rehearsal ? 8 : token.allocation.holderCount;
 
-const supply = BigInt(token.totalSupply);
 const planned =
   BigInt(adminAmount) * BigInt(adminCount) + BigInt(holderAmount) * BigInt(holderCount);
-// The real plan has to account for the entire supply, to the last token. A
-// rehearsal set only has to leave the rest of the supply in the treasury.
-if (!rehearsal && planned !== supply) {
-  console.error(`allocation ${planned} does not add up to the ${supply} supply in token.json`);
-  process.exit(1);
-}
-if (rehearsal && planned >= supply) {
-  console.error(`rehearsal allocation ${planned} leaves nothing of the ${supply} supply`);
-  process.exit(1);
-}
+// Mint-on-demand: there is no fixed supply to account for, so any positive
+// allocation is valid. The rehearsal flag is kept for compatibility.
 
 const files = {
   admins: join(outDir, 'admins.csv'),
@@ -141,7 +132,7 @@ console.log(`loveriver (${token.symbol}) — ${adminCount + holderCount} wallets
 console.log(`admins    ${adminCount} x ${adminAmount} = ${BigInt(adminAmount) * BigInt(adminCount)}`);
 console.log(`holders   ${holderCount} x ${holderAmount} = ${BigInt(holderAmount) * BigInt(holderCount)}`);
 console.log(
-  `total     ${planned} / supply ${supply} tokens${rehearsal ? ' (rehearsal set, the rest stays in the treasury)' : ''}`,
+  `total     ${planned} base units (mint-on-demand)${rehearsal ? ' (rehearsal set)' : ''}`,
 );
 console.log(`files (mode 0600, git-ignored): ${Object.values(files).map((f) => f.slice(root.length + 1)).join(', ')}`);
 console.log(`sample admin  ${admins[0].address}`);

@@ -81,18 +81,10 @@ const saveState = () =>
   );
 
 const { admins, holders, recipients } = readRecipients(walletDir, token, shown);
-const supply = BigInt(token.totalSupply) * 10n ** BigInt(token.decimals);
 const planned = totalOf(recipients);
-const remainder = supply - planned;
-if (remainder < 0n) {
-  console.error(`allocation ${planned} exceeds the ${supply} supply`);
-  process.exit(1);
-}
-if (remainder > 0n && !rehearsal) {
-  console.error(`allocation ${planned} does not add up to the ${supply} supply`);
-  console.error('for a small test set on testnet, add --rehearsal (and npm run wallets -- --rehearsal)');
-  process.exit(1);
-}
+// Mint-on-demand: there is no fixed supply to match. The operator mints
+// exactly what is paid out, so any recipient set is valid (no --rehearsal
+// supply check). The flag is still accepted for compatibility.
 
 function loadState() {
   if (existsSync(join(walletDir, 'distribute-state.json'))) {
@@ -125,10 +117,7 @@ console.log(`chain     ${chain.name} (${chain.id})`);
 console.log(`wallets   ${shown(walletDir)} (${admins.source === holders.source ? admins.source : `${admins.source} admins, ${holders.source} holders`})`);
 console.log(`recipients ${recipients.length} (${recipients.length - pending.length} already sent, ${pending.length} pending)`);
 console.log(`batches   ${batches.length} of up to ${BATCH_SIZE} recipients${batches.length === 0 ? ' (nothing to send)' : ''}`);
-console.log(`total     ${planned} base units (${token.totalSupply} tokens)`);
-if (remainder > 0n) {
-  console.log(`mode      rehearsal: this set pays ${planned} of ${supply}, ${remainder} stays in the treasury`);
-}
+console.log(`total     ${planned} base units (mint-on-demand)`);
 
 if (!live) {
   console.log(`\ndry run: nothing signed or sent. next ${toSend.length} recipients in ${batches.length} batch(es):`);
@@ -169,21 +158,8 @@ if (chainId !== chain.id) {
   process.exit(1);
 }
 
-const balance = await retry('treasury token balance', () =>
-  publicClient.readContract({
-    address: tokenAddress,
-    abi: artifact.abi,
-    functionName: 'balanceOf',
-    args: [account.address],
-  }),
-);
-const outstanding = toSend.reduce((sum, recipient) => sum + recipient.amount, 0n);
-if (balance < outstanding) {
-  console.error(`treasury holds ${balance}, needs ${outstanding} for this run`);
-  process.exit(1);
-}
 const gasBalance = await retry('bnb balance', () => publicClient.getBalance({ address: account.address }));
-console.log(`treasury  ${account.address} (${balance} base units, ${formatEther(gasBalance)} BNB for gas)\n`);
+console.log(`treasury  ${account.address} (${formatEther(gasBalance)} BNB for gas; mint-on-demand, no token balance needed)\n`);
 
 mkdirSync(walletDir, { recursive: true });
 let nonce = await retry('nonce', () =>
@@ -201,7 +177,7 @@ for (const batch of batches) {
       walletClient.writeContract({
         address: tokenAddress,
         abi: artifact.abi,
-        functionName: 'batchTransfer',
+        functionName: 'batchPayReward',
         args: [recipientsArr, amountsArr],
         account,
         chain,

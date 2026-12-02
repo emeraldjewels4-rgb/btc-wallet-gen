@@ -54,10 +54,8 @@ const transport = http(process.env.BSC_RPC_URL || undefined);
 const publicClient = createPublicClient({ chain, transport });
 const walletClient = createWalletClient({ account, chain, transport });
 
-const supply = BigInt(token.totalSupply) * 10n ** BigInt(token.decimals);
-
 console.log(`token     ${token.name} (${token.symbol}), ${token.decimals} decimals`);
-console.log(`supply    ${token.totalSupply} tokens (${supply} base units, fixed in the contract)`);
+console.log(`supply    mint-on-demand (starts at 0; no fixed supply)`);
 console.log(`chain     ${chain.name} (${chain.id})`);
 console.log(`deployer  ${account ? account.address : '(set TREASURY_PRIVATE_KEY to deploy)'}`);
 console.log(`treasury  ${treasury ?? '(the deployer)'} (receives the whole supply)`);
@@ -118,8 +116,8 @@ const ok =
   name === token.name &&
   symbol === token.symbol &&
   Number(decimals) === token.decimals &&
-  onChainSupply === supply &&
-  treasuryBalance === supply;
+  onChainSupply === 0n &&
+  treasuryBalance === 0n;
 if (!ok) {
   console.error('deployed contract does not read back as expected', {
     name,

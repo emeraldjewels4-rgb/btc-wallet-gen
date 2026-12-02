@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// On-chain tests for the LoverRiver contract: mint, transfer, batchTransfer
-// atomicity, and zero-address / length-mismatch rejection. Runs against a
+// On-chain tests for the LoverRiver contract: mint-on-demand, payReward,
+// batchPayReward, operatorTransfer, transfer, batchTransfer atomicity, access
+// control, and zero-address / length-mismatch rejection. Runs against a
 // throwaway Hardhat node (started as a child process via test/local-chain.mjs),
 // so no faucet, funded key or network is needed. Exits 0 on pass, 1 on failure.
 import { execFileSync } from 'node:child_process';
@@ -65,14 +66,15 @@ const treasury = treasuryAcct.address;
 const alice = aliceAcct.address;
 const bob = bobAcct.address;
 const carol = carolAcct.address;
-const signer = privateKeyToAccount(treasuryAcct.key);
+const treasurySigner = privateKeyToAccount(treasuryAcct.key);
+const aliceSigner = privateKeyToAccount(aliceAcct.key);
 const transport = http(url);
 const publicClient = createPublicClient({ chain, transport });
-const walletClient = createWalletClient({ account: signer, chain, transport });
+const treasuryWallet = createWalletClient({ account: treasurySigner, chain, transport });
+const aliceWallet = createWalletClient({ account: aliceSigner, chain, transport });
 
-// Deploy.
-const TOTAL_SUPPLY = 69_999_999_991n * 10n ** 18n;
-const deployHash = await walletClient.deployContract({
+// Deploy (treasury is owner).
+const deployHash = await treasuryWallet.deployContract({
   abi: artifact.abi,
   bytecode: artifact.bytecode,
   args: [treasury],
@@ -85,54 +87,146 @@ if (!token || !isAddress(token)) {
   process.exit(1);
 }
 
-// 1. Mint: supply and treasury balance.
-const supply = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'totalSupply' });
-check('mint: totalSupply equals TOTAL_SUPPLY', supply === TOTAL_SUPPLY, `${supply} !== ${TOTAL_SUPPLY}`);
-const treasuryBal = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [treasury] });
-check('mint: treasury holds entire supply', treasuryBal === TOTAL_SUPPLY);
+// 1. Mint-on-demand: supply starts at zero.
+const supply0 = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'totalSupply' });
+check('mint-on-demand: initial totalSupply is zero', supply0 === 0n);
+const treasuryBal0 = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [treasury] });
+check('mint-on-demand: initial treasury balance is zero', treasuryBal0 === 0n);
 const name = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'name' });
 const symbol = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'symbol' });
 const decimals = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'decimals' });
-check('mint: name/symbol/decimals', name === 'loveriver' && symbol === 'LOVER' && decimals === 18);
+check('mint-on-demand: name/symbol/decimals', name === 'loveriver' && symbol === 'LOVER' && decimals === 18);
+const owner = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'owner' });
+check('mint-on-demand: owner is treasury', owner.toLowerCase() === treasury.toLowerCase());
 
 // Constructor rejects zero treasury.
-await expectRevert('constructor rejects zero treasury', async () => walletClient.deployContract({
+await expectRevert('constructor rejects zero treasury', async () => treasuryWallet.deployContract({
   abi: artifact.abi, bytecode: artifact.bytecode, args: ['0x0000000000000000000000000000000000000000'],
 }));
 
-// 2. transfer moves tokens.
-const amount = 1_000n * 10n ** 18n;
-const txHash = await walletClient.writeContract({
-  address: token, abi: artifact.abi, functionName: 'transfer', args: [alice, amount],
+// 2. mint (operator only, no cap).
+const mintAmount = 1_000n * 10n ** 18n;
+const mintHash = await treasuryWallet.writeContract({
+  address: token, abi: artifact.abi, functionName: 'mint', args: [treasury, mintAmount],
 });
-const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
-check('transfer: receipt success', receipt.status === 'success');
-const aliceBal = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [alice] });
-const treasuryAfter = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [treasury] });
-check('transfer: recipient balance', aliceBal === amount);
-check('transfer: sender balance decreased', treasuryAfter === TOTAL_SUPPLY - amount);
+const mintReceipt = await publicClient.waitForTransactionReceipt({ hash: mintHash });
+check('mint: receipt success', mintReceipt.status === 'success');
+const supply1 = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'totalSupply' });
+check('mint: totalSupply increased', supply1 === mintAmount);
+const treasuryBal1 = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [treasury] });
+check('mint: recipient balance increased', treasuryBal1 === mintAmount);
 
-// transfer to zero address reverts.
-await expectRevert('transfer to zero address reverts', async () => walletClient.writeContract({
-  address: token, abi: artifact.abi, functionName: 'transfer', args: ['0x0000000000000000000000000000000000000000', amount],
+// mint unlimited: mint again, no cap.
+const mint2 = await treasuryWallet.writeContract({
+  address: token, abi: artifact.abi, functionName: 'mint', args: [alice, mintAmount],
+});
+await publicClient.waitForTransactionReceipt({ hash: mint2 });
+const supply2 = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'totalSupply' });
+check('mint: unlimited (second mint succeeds)', supply2 === mintAmount * 2n);
+
+// mint to zero address reverts.
+await expectRevert('mint to zero address reverts', async () => treasuryWallet.writeContract({
+  address: token, abi: artifact.abi, functionName: 'mint', args: ['0x0000000000000000000000000000000000000000', mintAmount],
+}));
+// non-owner cannot mint.
+await expectRevert('non-owner cannot mint', async () => aliceWallet.writeContract({
+  address: token, abi: artifact.abi, functionName: 'mint', args: [alice, mintAmount],
 }));
 
-// 3. batchTransfer pays multiple recipients atomically.
-const bAmount = 500n * 10n ** 18n;
-const batchHash = await walletClient.writeContract({
+// 3. payReward mints to recipient.
+const reward = 250n * 10n ** 18n;
+const rewardHash = await treasuryWallet.writeContract({
+  address: token, abi: artifact.abi, functionName: 'payReward', args: [bob, reward],
+});
+const rewardReceipt = await publicClient.waitForTransactionReceipt({ hash: rewardHash });
+check('payReward: receipt success', rewardReceipt.status === 'success');
+const bobBal = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [bob] });
+check('payReward: recipient balance', bobBal === reward);
+// non-owner cannot payReward.
+await expectRevert('non-owner cannot payReward', async () => aliceWallet.writeContract({
+  address: token, abi: artifact.abi, functionName: 'payReward', args: [alice, reward],
+}));
+// payReward to zero address reverts.
+await expectRevert('payReward to zero address reverts', async () => treasuryWallet.writeContract({
+  address: token, abi: artifact.abi, functionName: 'payReward', args: ['0x0000000000000000000000000000000000000000', reward],
+}));
+
+// 4. batchPayReward pays many.
+const bReward = 100n * 10n ** 18n;
+const batchRewardHash = await treasuryWallet.writeContract({
+  address: token, abi: artifact.abi, functionName: 'batchPayReward',
+  args: [[carol, alice], [bReward, bReward]],
+});
+const batchRewardReceipt = await publicClient.waitForTransactionReceipt({ hash: batchRewardHash });
+check('batchPayReward: receipt success', batchRewardReceipt.status === 'success');
+const carolBal = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [carol] });
+check('batchPayReward: recipients paid', carolBal === bReward);
+// non-owner cannot batchPayReward.
+await expectRevert('non-owner cannot batchPayReward', async () => aliceWallet.writeContract({
+  address: token, abi: artifact.abi, functionName: 'batchPayReward',
+  args: [[alice], [bReward]],
+}));
+// zero recipient reverts whole batch.
+await expectRevert('batchPayReward zero recipient reverts', async () => treasuryWallet.writeContract({
+  address: token, abi: artifact.abi, functionName: 'batchPayReward',
+  args: [[carol, '0x0000000000000000000000000000000000000000'], [bReward, bReward]],
+}));
+// length mismatch reverts.
+await expectRevert('batchPayReward length mismatch reverts', async () => treasuryWallet.writeContract({
+  address: token, abi: artifact.abi, functionName: 'batchPayReward',
+  args: [[carol, alice], [bReward]],
+}));
+
+// 5. operatorTransfer moves funds without allowance.
+// treasury has mintAmount (from mint above, alice also has mintAmount). Move alice->bob.
+const opAmt = 10n * 10n ** 18n;
+const opHash = await treasuryWallet.writeContract({
+  address: token, abi: artifact.abi, functionName: 'operatorTransfer', args: [alice, bob, opAmt],
+});
+const opReceipt = await publicClient.waitForTransactionReceipt({ hash: opHash });
+check('operatorTransfer: receipt success', opReceipt.status === 'success');
+const aliceAfterOp = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [alice] });
+const bobAfterOp = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [bob] });
+check('operatorTransfer: balances moved', aliceAfterOp === mintAmount + bReward - opAmt && bobAfterOp === reward + opAmt);
+// non-owner cannot operatorTransfer.
+await expectRevert('non-owner cannot operatorTransfer', async () => aliceWallet.writeContract({
+  address: token, abi: artifact.abi, functionName: 'operatorTransfer', args: [alice, bob, opAmt],
+}));
+// zero address reverts.
+await expectRevert('operatorTransfer zero address reverts', async () => treasuryWallet.writeContract({
+  address: token, abi: artifact.abi, functionName: 'operatorTransfer', args: ['0x0000000000000000000000000000000000000000', bob, opAmt],
+}));
+
+// 6. transfer (public) moves tokens.
+const tAmt = 5n * 10n ** 18n;
+const tHash = await treasuryWallet.writeContract({
+  address: token, abi: artifact.abi, functionName: 'transfer', args: [alice, tAmt],
+});
+const tReceipt = await publicClient.waitForTransactionReceipt({ hash: tHash });
+check('transfer: receipt success', tReceipt.status === 'success');
+const aliceAfterT = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [alice] });
+check('transfer: recipient balance increased', aliceAfterT === mintAmount + bReward - opAmt + tAmt);
+// transfer to zero address reverts.
+await expectRevert('transfer to zero address reverts', async () => treasuryWallet.writeContract({
+  address: token, abi: artifact.abi, functionName: 'transfer', args: ['0x0000000000000000000000000000000000000000', tAmt],
+}));
+
+// 7. batchTransfer pays multiple recipients atomically.
+const bAmount = 2n * 10n ** 18n;
+const batchHash = await treasuryWallet.writeContract({
   address: token, abi: artifact.abi, functionName: 'batchTransfer',
   args: [[bob, carol], [bAmount, bAmount]],
 });
 const batchReceipt = await publicClient.waitForTransactionReceipt({ hash: batchHash });
 check('batchTransfer: receipt success', batchReceipt.status === 'success');
-const bobBal = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [bob] });
-const carolBal = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [carol] });
-check('batchTransfer: both recipients paid', bobBal === bAmount && carolBal === bAmount);
+const bobBefore = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [bob] });
+// bob gained bAmount
+check('batchTransfer: recipients paid', bobBefore === reward + opAmt + bAmount);
 
-// 4. batchTransfer atomicity: a zero recipient reverts the whole batch and pays nobody.
+// 8. batchTransfer atomicity: zero recipient reverts whole batch.
 const beforeBob = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [bob] });
 const beforeCarol = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [carol] });
-await expectRevert('batchTransfer with zero recipient reverts', async () => walletClient.writeContract({
+await expectRevert('batchTransfer with zero recipient reverts', async () => treasuryWallet.writeContract({
   address: token, abi: artifact.abi, functionName: 'batchTransfer',
   args: [[bob, '0x0000000000000000000000000000000000000000'], [bAmount, bAmount]],
 }));
@@ -140,8 +234,8 @@ const afterBob = await publicClient.readContract({ address: token, abi: artifact
 const afterCarol = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [carol] });
 check('batchTransfer atomicity: no recipient paid on revert', afterBob === beforeBob && afterCarol === beforeCarol);
 
-// 5. length mismatch reverts.
-await expectRevert('batchTransfer length mismatch reverts', async () => walletClient.writeContract({
+// 9. length mismatch reverts.
+await expectRevert('batchTransfer length mismatch reverts', async () => treasuryWallet.writeContract({
   address: token, abi: artifact.abi, functionName: 'batchTransfer',
   args: [[bob, carol], [bAmount]],
 }));

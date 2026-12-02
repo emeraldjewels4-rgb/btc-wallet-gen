@@ -106,11 +106,15 @@ def lover_rows():
         if isinstance(record, dict):
             address = record.get("address") or record.get("contract")
             if address:
+                # Mint-on-demand: supply is not fixed; only record it when the
+                # operator provides it (LOVER_TOTAL_SUPPLY), otherwise NULL.
+                import os as _os
+                supply = _os.environ.get("LOVER_TOTAL_SUPPLY")
                 return {
                     "chain": "bsc-testnet",
                     "chainId": 97,
                     "contract": address,
-                    "totalSupply": "69999999991000000000000000000",
+                    "totalSupply": supply,
                     "treasury": record.get("treasury"),
                 }
     return None
@@ -315,7 +319,7 @@ def build_sql(feed):
         "  contract_address CHAR(42) NOT NULL PRIMARY KEY,",
         "  chain VARCHAR(32) NOT NULL,",
         "  chain_id INT UNSIGNED NOT NULL,",
-        "  total_supply DECIMAL(65,0) NOT NULL,",
+        "  total_supply DECIMAL(65,0) NULL,",
         "  treasury CHAR(42) NULL,",
         "  recorded_at BIGINT UNSIGNED NOT NULL,",
         "  UNIQUE KEY uq_lover_token_chain (chain)",
@@ -402,7 +406,7 @@ def build_sql(feed):
             q(lover["contract"]),
             q(lover["chain"]),
             num(lover["chainId"]),
-            num(lover["totalSupply"]),
+            (num(lover["totalSupply"]) if lover.get("totalSupply") else "NULL"),
             q(lover["treasury"]) if lover.get("treasury") else "NULL",
             num(int(time.time())),
         ]

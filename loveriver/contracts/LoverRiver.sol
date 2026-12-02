@@ -2,28 +2,58 @@
 pragma solidity ^0.8.20;
 
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 
-/// @title loveriver (LOVER) - fixed-supply BEP-20 token for BNB Smart Chain.
-/// @notice The entire supply is minted once, to the treasury passed to the
-/// constructor. There is no mint, burn, pause, blacklist or owner function, so
-/// nobody can change the supply or freeze a balance after deployment. The
-/// ERC-20 implementation is OpenZeppelin's audited `ERC20`.
-contract LoverRiver is ERC20 {
-    /// @dev 69,999,999,991 tokens with 18 decimals.
-    uint256 public constant TOTAL_SUPPLY = 69_999_999_991 * 1e18;
+/// @title loveriver (LOVER) - mint-on-demand BEP-20 token for BNB Smart Chain.
+/// @notice There is no fixed supply and no mint cap: the operator (owner) mints
+///         new LOVER on demand, e.g. to pay rewards. The ERC-20 implementation
+///         is OpenZeppelin's audited `ERC20` plus `Ownable` for operator gating.
+contract LoverRiver is ERC20, Ownable {
+    event RewardPaid(address indexed recipient, uint256 amount);
+    event OperatorTransfer(address indexed from, address indexed to, uint256 amount);
 
-    constructor(address treasury) ERC20("loveriver", "LOVER") {
+    constructor(address treasury) ERC20("loveriver", "LOVER") Ownable(treasury) {
         require(treasury != address(0), "LoverRiver: treasury is the zero address");
-        _mint(treasury, TOTAL_SUPPLY);
+        // Mint-on-demand: supply starts at zero.
     }
 
-    /// @notice Send `amounts[i]` tokens to `recipients[i]` in one transaction.
-    /// @dev The treasury calls this directly (msg.sender is the payer), so no
-    ///      approval is needed. Each recipient is paid atomically with the rest
-    ///      of the batch: if any transfer reverts, the whole batch reverts.
+    /// @notice Mint `amount` new tokens to `to`. Operator only, no cap.
+    function mint(address to, uint256 amount) external onlyOwner {
+        require(to != address(0), "LoverRiver: mint to the zero address");
+        _mint(to, amount);
+    }
+
+    /// @notice Pay a reward: mint `amount` new tokens to `recipient`. Operator only.
+    function payReward(address recipient, uint256 amount) external onlyOwner {
+        require(recipient != address(0), "LoverRiver: reward to the zero address");
+        _mint(recipient, amount);
+        emit RewardPaid(recipient, amount);
+    }
+
+    /// @notice Pay rewards to many recipients in one transaction. Operator only.
+    function batchPayReward(address[] calldata recipients, uint256[] calldata amounts) external onlyOwner {
+        require(recipients.length == amounts.length, "LoverRiver: length mismatch");
+        require(recipients.length <= 500, "LoverRiver: too many recipients");
+        for (uint256 i = 0; i < recipients.length; ++i) {
+            require(recipients[i] != address(0), "LoverRiver: zero address");
+            _mint(recipients[i], amounts[i]);
+            emit RewardPaid(recipients[i], amounts[i]);
+        }
+    }
+
+    /// @notice Move `amount` tokens from `from` to `to` without allowance. Operator only.
+    function operatorTransfer(address from, address to, uint256 amount) external onlyOwner {
+        require(from != address(0) && to != address(0), "LoverRiver: zero address");
+        _transfer(from, to, amount);
+        emit OperatorTransfer(from, to, amount);
+    }
+
+    /// @notice Send `amounts[i]` tokens from msg.sender to `recipients[i]` in one transaction.
     function batchTransfer(address[] calldata recipients, uint256[] calldata amounts) external returns (bool) {
         require(recipients.length == amounts.length, "LoverRiver: length mismatch");
+        require(recipients.length <= 500, "LoverRiver: too many recipients");
         for (uint256 i = 0; i < recipients.length; ++i) {
+            require(recipients[i] != address(0), "LoverRiver: zero address");
             _transfer(msg.sender, recipients[i], amounts[i]);
         }
         return true;

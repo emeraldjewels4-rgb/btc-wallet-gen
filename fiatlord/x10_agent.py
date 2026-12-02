@@ -176,9 +176,10 @@ def check_lover():
     except Exception as exc:
         print(f"  lover     : unreadable ({exc})")
         return False, f"lover unreadable: {exc}"
-    good = on_chain == LOVER_EXPECTED_SUPPLY and on_chain is not None
-    print(f"  lover     : totalSupply {on_chain if on_chain is not None else 'unreadable'} vs expected {LOVER_EXPECTED_SUPPLY}")
-    return good, f"lover {on_chain} expected {LOVER_EXPECTED_SUPPLY}"
+    # Mint-on-demand: supply is not fixed; report it and treat a readable value as healthy.
+    good = on_chain is not None
+    print(f"  lover     : totalSupply {on_chain if on_chain is not None else 'unreadable'} (mint-on-demand)")
+    return good, f"lover {on_chain}"
 
 
 def one_pass():

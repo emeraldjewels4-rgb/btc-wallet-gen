@@ -58,7 +58,8 @@ if (!Number.isInteger(batchSize) || batchSize < 1) {
 
 const { admins, holders, recipients } = readRecipients(walletDir, token, shown);
 const planned = totalOf(recipients);
-const expectedSupply = BigInt(token.totalSupply) * 10n ** BigInt(token.decimals);
+// Mint-on-demand: there is no fixed supply; the operator mints exactly what
+// is paid out, so the expected treasury remainder is supply - planned.
 
 const publicClient = createPublicClient({ chain, transport: http(process.env.BSC_RPC_URL || undefined) });
 const chainId = await retry('chain id', () => publicClient.getChainId());
@@ -82,10 +83,7 @@ console.log(`token      ${token.name} (${token.symbol}) at ${tokenAddress}`);
 console.log(`chain      ${chain.name} (${chain.id})`);
 console.log(`wallets    ${shown(walletDir)} (${source})`);
 console.log(`recipients ${recipients.length} (${admins.addresses.length} admin, ${holders.addresses.length} holder)`);
-console.log(`expected   ${planned} base units`);
-if (planned !== expectedSupply) {
-  console.log(`note       this wallet set accounts for ${planned} of the ${expectedSupply} supply`);
-}
+console.log(`expected   ${planned} base units paid out (mint-on-demand)`);
 
 // multicall3 is what makes a 10,004-wallet audit 21 calls instead of 10,004.
 // Its absence is expected off the public chains, so look for the code first and
@@ -251,7 +249,7 @@ if (treasury) {
 
 console.log('');
 console.log(`read       ${recipients.length} balances in ${calls} RPC call(s)`);
-console.log(`supply     ${supply} base units${supply === expectedSupply ? '' : ` (token.json says ${expectedSupply})`}`);
+console.log(`supply     ${supply} base units (mint-on-demand)`);
 if (treasury) {
   const readable = `${formatUnits(treasuryBalance, token.decimals)} ${token.symbol}`;
   console.log(
@@ -264,7 +262,7 @@ if (treasury) {
 }
 
 const treasuryWrong = treasury ? treasuryBalance !== expectedTreasury : false;
-if (problems === 0 && supply === expectedSupply && !treasuryWrong) {
+if (problems === 0 && !treasuryWrong) {
   console.log(
     `\nconfirmed: all ${recipients.length} recipients hold exactly their allocation${
       treasury ? ', and the treasury holds only the undistributed remainder' : ''
@@ -275,7 +273,6 @@ if (problems === 0 && supply === expectedSupply && !treasuryWrong) {
 
 const reasons = [];
 if (problems > 0) reasons.push(`${problems} wallet(s) do not match their allocation`);
-if (supply !== expectedSupply) reasons.push(`supply reads ${supply}, token.json expects ${expectedSupply}`);
 if (treasuryWrong) {
   reasons.push(`treasury holds ${treasuryBalance} base units, expected ${expectedTreasury}`);
 }
