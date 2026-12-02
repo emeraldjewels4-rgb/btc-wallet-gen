@@ -803,20 +803,369 @@ def analyze(ast):
     return SemanticAnalyzer().analyze(ast)
 
 
+class SolidityGenerator:
+    """Emit a Solidity contract from a parsed (and optionally checked) AST."""
+
+    TYPE_MAP = {"uint256": "uint256", "address": "address", "bool": "bool",
+                "string": "string", "bytes32": "bytes32"}
+
+    def __init__(self):
+        self.scope_stack = []
+
+    def generate(self, ast):
+        lines = ["// SPDX-License-Identifier: MIT", "pragma solidity ^0.8.20;", "",
+                 'import "@openzeppelin/contracts/utils/Strings.sol";', ""]
+        for node in ast.get("body", []):
+            if node.get("kind") == "Contract":
+                lines.append(self.gen_contract(node))
+                lines.append("")
+            elif node.get("kind") == "Fn":
+                lines.append(self.gen_fn(node))
+                lines.append("")
+        return "\n".join(lines).rstrip() + "\n"
+
+    # ---- type helpers ----
+    def sol_type(self, tnode):
+        if tnode is None:
+            return "uint256"
+        kind = tnode.get("kind")
+        if kind == "NamedType":
+            return self.TYPE_MAP.get(tnode["name"], tnode["name"])
+        if kind == "ArrayType":
+            return self.sol_type(tnode.get("elem")) + "[]"
+        if kind == "MappingType":
+            return f"mapping({self.sol_type(tnode.get('key'))} => {self.sol_type(tnode.get('value'))})"
+        return "uint256"
+
+    def lookup_type(self, name):
+        for scope in reversed(self.scope_stack):
+            if name in scope:
+                return scope[name]
+        return None
+
+    def expr_type(self, node):
+        if not isinstance(node, dict):
+            return None
+        kind = node.get("kind")
+        if kind == "Number":
+            return "uint256"
+        if kind == "String":
+            return "string"
+        if kind == "Bool":
+            return "bool"
+        if kind == "Ident":
+            tn = self.lookup_type(node["name"])
+            if isinstance(tn, dict):
+                if tn.get("kind") == "NamedType":
+                    return tn["name"]
+                if tn.get("kind") == "ArrayType":
+                    return "array"
+            return None
+        if kind == "BinOp":
+            lt = self.expr_type(node.get("left"))
+            rt = self.expr_type(node.get("right"))
+            if lt == "uint256" and rt == "uint256" and node.get("op") in ("+", "-", "*", "/", "%"):
+                return "uint256"
+            if node.get("op") in ("==", "!=", "<", ">", "<=", ">=", "&&", "||"):
+                return "bool"
+            return None
+        if kind == "Member":
+            if node.get("object", {}).get("kind") == "Ident" and node["object"]["name"] == "msg" and node.get("member") == "sender":
+                return "address"
+            return None
+        if kind == "Index":
+            tn = self.lookup_type_for_expr(node.get("object"))
+            if isinstance(tn, dict) and tn.get("kind") == "ArrayType":
+                et = tn.get("elem")
+                if isinstance(et, dict) and et.get("kind") == "NamedType":
+                    return et["name"]
+            return None
+        if kind == "Call":
+            callee = node.get("callee")
+            cname = callee if isinstance(callee, str) else (callee.get("name") if isinstance(callee, dict) else None)
+            if cname == "address":
+                return "address"
+            return None
+        return None
+
+    def lookup_type_for_expr(self, expr):
+        if isinstance(expr, dict) and expr.get("kind") == "Ident":
+            return self.lookup_type(expr["name"])
+        return None
+
+    def indent(self, text):
+        return "\n".join("    " + line if line.strip() else line for line in text.split("\n"))
+
+    def quote(self, s):
+        s = s.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+        return '"' + s + '"'
+
+    def gen_contract(self, node):
+        self.scope_stack.append({})
+        for m in node.get("body", []):
+            if m.get("kind") == "LetDecl":
+                self.scope_stack[-1][m["name"]] = m.get("type")
+        body_lines = []
+        for m in node.get("body", []):
+            if m.get("kind") == "LetDecl":
+                body_lines.append(self.gen_let(m))
+            elif m.get("kind") == "EventDecl":
+                body_lines.append(self.gen_event(m))
+            elif m.get("kind") == "Fn":
+                body_lines.append(self.gen_fn(m))
+            else:
+                body_lines.append(f"/* unsupported {m.get('kind')} */")
+        # Helper for the Fusion `sum(...)` builtin.
+        body_lines.append("function _sum(uint256[] calldata arr) internal pure returns (uint256) {\n    uint256 s = 0;\n    for (uint256 i = 0; i < arr.length; i++) {\n        s += arr[i];\n    }\n    return s;\n}")
+        self.scope_stack.pop()
+        body = self.indent("\n".join(body_lines))
+        return f"contract {node['name']} {{\n{body}\n}}"
+
+    def gen_let(self, node):
+        t = self.sol_type(node.get("type"))
+        name = node["name"]
+        scope = self.scope_stack[-1]
+        scope[name] = node.get("type")
+        if node.get("const"):
+            if node.get("value") is not None:
+                return f"{t} public constant {name} = {self.gen_expr(node['value'])};"
+            return f"{t} public constant {name};"
+        if node.get("value") is not None:
+            return f"{t} public {name} = {self.gen_expr(node['value'])};"
+        return f"{t} public {name};"
+
+    def gen_event(self, node):
+        params = ", ".join(f"{self.sol_type(p.get('type'))} {p['name']}" for p in node.get("params", []))
+        return f"event {node['name']}({params});"
+
+    def gen_fn(self, node):
+        name = node["name"]
+        params = ", ".join(f"{self.sol_type(p.get('type'))} {p['name']}" for p in node.get("params", []))
+        fscope = {}
+        for p in node.get("params", []):
+            fscope[p["name"]] = p.get("type")
+        self.scope_stack.append(fscope)
+        ret = node.get("returnType")
+        ret_str = f" returns ({self.sol_type(ret)})" if ret else ""
+        body_lines = [self.gen_stmt(s) for s in node.get("body", [])]
+        body = "\n".join(body_lines)
+        self.scope_stack.pop()
+        return f"function {name}({params}) public{ret_str} {{\n{self.indent(body)}\n}}"
+
+    def gen_stmt(self, node):
+        kind = node.get("kind")
+        if kind == "LetDecl":
+            t = self.sol_type(node.get("type"))
+            name = node["name"]
+            self.scope_stack[-1][name] = node.get("type")
+            if node.get("value") is not None:
+                return f"{t} {name} = {self.gen_expr(node['value'])};"
+            return f"{t} {name};"
+        if kind == "Require":
+            cond = self.gen_expr(node.get("cond"))
+            if node.get("message") is not None:
+                msg = self.gen_expr(node["message"])
+                return f'require({cond}, {msg});'
+            return f"require({cond});"
+        if kind == "Return":
+            if node.get("value") is None:
+                return "return;"
+            return f"return {self.gen_expr(node['value'])};"
+        if kind == "For":
+            vars_ = node.get("vars", [])
+            iterable = node.get("iterable")
+            if (isinstance(iterable, dict) and iterable.get("kind") == "Call"
+                    and isinstance(iterable.get("callee"), dict)
+                    and iterable["callee"].get("name") == "enumerate"):
+                arr_expr = iterable["args"][0]
+                arr_code = self.gen_expr(arr_expr)
+                idx = vars_[0]
+                elem_var = vars_[1] if len(vars_) > 1 else None
+                arr_type = self.lookup_type_for_expr(arr_expr)
+                elem_type = "address"
+                if isinstance(arr_type, dict) and arr_type.get("kind") == "ArrayType":
+                    elem_type = self.sol_type(arr_type.get("elem"))
+                loop_scope = dict(self.scope_stack[-1])
+                loop_scope[idx] = {"kind": "NamedType", "name": "uint256"}
+                if elem_var:
+                    loop_scope[elem_var] = {"kind": "NamedType", "name": elem_type}
+                self.scope_stack.append(loop_scope)
+                lines = [f"for (uint256 {idx} = 0; {idx} < {arr_code}.length; {idx}++) {{"]
+                if elem_var:
+                    lines.append(f"    {elem_type} {elem_var} = {arr_code}[{idx}];")
+                for s in node.get("body", []):
+                    lines.append("    " + self.gen_stmt(s))
+                lines.append("}")
+                self.scope_stack.pop()
+                return "\n".join(lines)
+            return "/* unsupported for */;"
+        if kind == "If":
+            cond = self.gen_expr(node.get("cond"))
+            lines = [f"if ({cond}) {{"]
+            then_scope = dict(self.scope_stack[-1])
+            self.scope_stack.append(then_scope)
+            for s in node.get("then", []):
+                lines.append("    " + self.gen_stmt(s))
+            self.scope_stack.pop()
+            lines.append("}")
+            for elif_ in node.get("elifs", []):
+                ec = self.gen_expr(elif_.get("cond"))
+                lines.append(f"else if ({ec}) {{")
+                es = dict(self.scope_stack[-1])
+                self.scope_stack.append(es)
+                for s in elif_.get("body", []):
+                    lines.append("    " + self.gen_stmt(s))
+                self.scope_stack.pop()
+                lines.append("}")
+            if node.get("else") is not None:
+                lines.append("else {")
+                es = dict(self.scope_stack[-1])
+                self.scope_stack.append(es)
+                for s in node["else"]:
+                    lines.append("    " + self.gen_stmt(s))
+                self.scope_stack.pop()
+                lines.append("}")
+            return "\n".join(lines)
+        if kind == "While":
+            cond = self.gen_expr(node.get("cond"))
+            lines = [f"while ({cond}) {{"]
+            ws = dict(self.scope_stack[-1])
+            self.scope_stack.append(ws)
+            for s in node.get("body", []):
+                lines.append("    " + self.gen_stmt(s))
+            self.scope_stack.pop()
+            lines.append("}")
+            return "\n".join(lines)
+        if kind == "Emit":
+            args = ", ".join(self.gen_expr(a) for a in node.get("args", []))
+            return f"emit {node['event']}({args});"
+        if kind == "ExprStmt":
+            expr = node.get("expr")
+            if isinstance(expr, dict) and expr.get("kind") == "Assign":
+                target = self.gen_expr(expr.get("target"))
+                val = self.gen_expr(expr.get("value"))
+                return f"{target} {expr.get('op')} {val};"
+            return f"{self.gen_expr(expr)};"
+        return f"/* unsupported stmt {kind} */;"
+
+    def gen_expr(self, node):
+        if not isinstance(node, dict):
+            return str(node)
+        kind = node.get("kind")
+        if kind == "Ident":
+            return node["name"]
+        if kind == "Number":
+            return node["value"]
+        if kind == "Bool":
+            return "true" if node.get("value") else "false"
+        if kind == "String":
+            return self.gen_string(node.get("value", ""))
+        if kind == "UnaryOp":
+            op = node.get("op")
+            operand = self.gen_expr(node.get("operand"))
+            if op == "-":
+                return f"-{operand}"
+            return f"{op}{operand}"
+        if kind == "BinOp":
+            left = self.gen_expr(node.get("left"))
+            right = self.gen_expr(node.get("right"))
+            return f"({left} {node.get('op')} {right})"
+        if kind == "Await":
+            return self.gen_expr(node.get("expr"))
+        if kind == "Member":
+            return f"{self.gen_expr(node.get('object'))}.{node.get('member')}"
+        if kind == "Index":
+            return f"{self.gen_expr(node.get('object'))}[{self.gen_expr(node.get('index'))}]"
+        if kind == "Call":
+            callee = node.get("callee")
+            if isinstance(callee, str):
+                cname = "_sum" if callee == "sum" else callee
+            elif isinstance(callee, dict):
+                cname = callee.get("name") if callee.get("kind") == "Ident" else self.gen_expr(callee)
+                if cname == "sum":
+                    cname = "_sum"
+            else:
+                cname = str(callee)
+            args = ", ".join(self.gen_expr(a) for a in node.get("args", []))
+            return f"{cname}({args})"
+        if kind == "Array":
+            items = node.get("items", [])
+            if not items:
+                return ""
+            return "/* array literal unsupported */"
+        return f"/* expr {kind} */"
+
+    def gen_string(self, value):
+        # split template literal on ${...}
+        segments = []
+        buf = ""
+        i = 0
+        n = len(value)
+        while i < n:
+            if value[i] == "$" and i + 1 < n and value[i + 1] == "{":
+                if buf:
+                    segments.append(("str", buf))
+                    buf = ""
+                depth = 0
+                j = i
+                while j < n:
+                    if value[j] == "{":
+                        depth += 1
+                    elif value[j] == "}":
+                        depth -= 1
+                        if depth == 0:
+                            break
+                    j += 1
+                expr_src = value[i + 2:j]
+                toks = tokenize(expr_src)
+                p = Parser(toks)
+                expr_node = p.parse_expr()
+                segments.append(("expr", expr_node))
+                i = j + 1
+            else:
+                buf += value[i]
+                i += 1
+        if buf:
+            segments.append(("str", buf))
+        if not segments:
+            return '""'
+        if len(segments) == 1 and segments[0][0] == "str":
+            return self.quote(segments[0][1])
+        parts = []
+        for typ, val in segments:
+            if typ == "str":
+                parts.append(self.quote(val))
+            else:
+                code = self.gen_expr(val)
+                t = self.expr_type(val)
+                if t == "string":
+                    parts.append(code)
+                else:
+                    parts.append(f"Strings.toString({code})")
+        return f"string(abi.encodePacked({', '.join(parts)}))"
+
+
+def generate_solidity(ast):
+    return SolidityGenerator().generate(ast)
+
+
 def main():
     args = sys.argv[1:]
     show_tokens = False
     check = False
+    solidity = False
     path = None
     for a in args:
         if a == "--tokens":
             show_tokens = True
         elif a == "--check":
             check = True
+        elif a == "--solidity":
+            solidity = True
         else:
             path = a
     if path is None:
-        print("usage: fusec.py [--tokens|--check] <file.fuse>", file=sys.stderr)
+        print("usage: fusec.py [--tokens|--check|--solidity] <file.fuse>", file=sys.stderr)
         sys.exit(1)
     src = Path(path).read_text()
     toks = tokenize(src)
@@ -833,6 +1182,9 @@ def main():
                 print(f"error: {e}", file=sys.stderr)
             sys.exit(1)
         print("ok: no semantic errors")
+        return
+    if solidity:
+        print(generate_solidity(ast))
         return
     print(json.dumps(ast, indent=2))
 

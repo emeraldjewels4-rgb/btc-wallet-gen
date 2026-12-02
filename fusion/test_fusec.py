@@ -222,5 +222,76 @@ class TestSemantics(unittest.TestCase):
             self.assertEqual(self._errs(src), [], msg=t)
 
 
+class TestCodegen(unittest.TestCase):
+    def _sol(self, src=None):
+        if src is None:
+            src = open(EXAMPLE).read()
+        ast = fusec.Parser(fusec.tokenize(src)).parse()
+        fusec.analyze(ast)
+        return fusec.generate_solidity(ast)
+
+    def test_example_generates(self):
+        sol = self._sol()
+        self.assertIn("contract LoverRiver", sol)
+        self.assertIn("pragma solidity", sol)
+
+    def test_fields(self):
+        sol = self._sol()
+        self.assertIn("address public treasury = msg.sender;", sol)
+        self.assertIn("uint256 public constant CAP", sol)
+        self.assertIn("mapping(address => uint256) public balances;", sol)
+        self.assertIn("uint256 public totalMinted", sol)
+
+    def test_event(self):
+        sol = self._sol()
+        self.assertIn("event RewardPaid(address recipient, uint256 amount);", sol)
+
+    def test_functions(self):
+        sol = self._sol()
+        self.assertIn("function _checkCap(uint256 amount) public", sol)
+        self.assertIn("function batchPayReward(address[] recipients, uint256[] amounts) public returns (uint256)", sol)
+        self.assertIn("function report(uint256 paid, uint256 total) public returns (string)", sol)
+
+    def test_require(self):
+        sol = self._sol()
+        self.assertIn('require(((totalMinted + amount) <= CAP), "cap exceeded");', sol)
+
+    def test_for_loop(self):
+        sol = self._sol()
+        self.assertIn("for (uint256 i = 0; i < recipients.length; i++)", sol)
+        self.assertIn("address r = recipients[i];", sol)
+
+    def test_sum_builtin(self):
+        sol = self._sol()
+        self.assertIn("uint256 total = _sum(amounts);", sol)
+        self.assertIn("function _sum(uint256[] calldata arr) internal pure returns (uint256)", sol)
+
+    def test_template_literal(self):
+        sol = self._sol()
+        self.assertIn('string(abi.encodePacked("paid ", Strings.toString(paid)', sol)
+
+    def test_emit(self):
+        sol = self._sol()
+        self.assertIn("emit RewardPaid(r, amounts[i]);", sol)
+
+    def test_simple_contract(self):
+        src = "contract C { let x: uint256 = 5\n fn get() -> uint256 { return x } }"
+        sol = self._sol(src)
+        self.assertIn("uint256 public x = 5;", sol)
+        self.assertIn("function get() public returns (uint256)", sol)
+        self.assertIn("return x;", sol)
+
+    def test_if_else(self):
+        src = "fn f(x: uint256) -> uint256 { if x > 0 { return x } else { return 0 } }"
+        sol = self._sol(src)
+        self.assertIn("if ((x > 0))", sol)
+        self.assertIn("else {", sol)
+
+    def test_assign(self):
+        src = "fn f() { let x: uint256 = 0\n x += 1 }"
+        sol = self._sol(src)
+        self.assertIn("x += 1;", sol)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
