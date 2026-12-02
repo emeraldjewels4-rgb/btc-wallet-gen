@@ -900,11 +900,58 @@ class SolidityGenerator:
         s = s.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
         return '"' + s + '"'
 
+    def _is_constant_expr(self, node):
+        if not isinstance(node, dict):
+            return True
+        kind = node.get("kind")
+        if kind in ("Number", "String", "Bool"):
+            return True
+        if kind == "UnaryOp":
+            return self._is_constant_expr(node.get("operand"))
+        if kind == "BinOp":
+            return self._is_constant_expr(node.get("left")) and self._is_constant_expr(node.get("right"))
+        if kind == "Ident":
+            # A const field reference is constant; other idents (msg, params) are not.
+            tn = self.lookup_type(node["name"])
+            # We don't track const-ness in type map; treat unknown idents as non-constant.
+            return False
+        # Calls, members (msg.sender), indexing, arrays are non-constant.
+        return False
+
+    def _collect_reassigned(self, node, out):
+        if not isinstance(node, dict):
+            return
+        kind = node.get("kind")
+        if kind == "ExprStmt" and isinstance(node.get("expr"), dict) and node["expr"].get("kind") == "Assign":
+            target = node["expr"].get("target")
+            if isinstance(target, dict) and target.get("kind") == "Ident":
+                out.add(target["name"])
+        for v in node.values():
+            if isinstance(v, dict):
+                self._collect_reassigned(v, out)
+            elif isinstance(v, list):
+                for item in v:
+                    self._collect_reassigned(item, out)
+
     def gen_contract(self, node):
         self.scope_stack.append({})
         for m in node.get("body", []):
             if m.get("kind") == "LetDecl":
                 self.scope_stack[-1][m["name"]] = m.get("type")
+        # Determine which fields need constructor initialization.
+        reassigned = set()
+        for m in node.get("body", []):
+            if m.get("kind") == "Fn":
+                self._collect_reassigned(m, reassigned)
+        ctor_fields = []
+        for m in node.get("body", []):
+            if m.get("kind") == "LetDecl" and m.get("value") is not None and not m.get("const"):
+                if not self._is_constant_expr(m["value"]):
+                    ctor_fields.append(m["name"])
+        self._ctor_fields = ctor_fields
+        self._ctor_immutable = {name: (name not in reassigned) for name in ctor_fields}
+        self._reassigned = reassigned
+
         body_lines = []
         for m in node.get("body", []):
             if m.get("kind") == "LetDecl":
@@ -915,6 +962,21 @@ class SolidityGenerator:
                 body_lines.append(self.gen_fn(m))
             else:
                 body_lines.append(f"/* unsupported {m.get('kind')} */")
+        if self._ctor_fields:
+            ctor_lines = ["constructor() {"]
+            for name in self._ctor_fields:
+                # find the field's initializer expr
+                pass
+            # Build assignments from field decls.
+            init_map = {}
+            for m in node.get("body", []):
+                if m.get("kind") == "LetDecl" and m["name"] in self._ctor_fields:
+                    init_map[m["name"]] = m["value"]
+            for name in self._ctor_fields:
+                val = self.gen_expr(init_map[name])
+                ctor_lines.append(f"    {name} = {val};")
+            ctor_lines.append("}")
+            body_lines.append("\n".join(ctor_lines))
         # Helper for the Fusion `sum(...)` builtin.
         body_lines.append("function _sum(uint256[] calldata arr) internal pure returns (uint256) {\n    uint256 s = 0;\n    for (uint256 i = 0; i < arr.length; i++) {\n        s += arr[i];\n    }\n    return s;\n}")
         self.scope_stack.pop()
@@ -930,6 +992,12 @@ class SolidityGenerator:
             if node.get("value") is not None:
                 return f"{t} public constant {name} = {self.gen_expr(node['value'])};"
             return f"{t} public constant {name};"
+        # Non-constant initializer -> initialized in constructor.
+        if node.get("value") is not None and not self._is_constant_expr(node["value"]):
+            immutable = getattr(self, "_ctor_immutable", {}).get(name, False)
+            if immutable:
+                return f"{t} public immutable {name};"
+            return f"{t} public {name};"
         if node.get("value") is not None:
             return f"{t} public {name} = {self.gen_expr(node['value'])};"
         return f"{t} public {name};"

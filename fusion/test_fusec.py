@@ -237,7 +237,9 @@ class TestCodegen(unittest.TestCase):
 
     def test_fields(self):
         sol = self._sol()
-        self.assertIn("address public treasury = msg.sender;", sol)
+        self.assertIn("address public immutable treasury;", sol)
+        self.assertIn("constructor() {", sol)
+        self.assertIn("treasury = msg.sender;", sol)
         self.assertIn("uint256 public constant CAP", sol)
         self.assertIn("mapping(address => uint256) public balances;", sol)
         self.assertIn("uint256 public totalMinted", sol)
