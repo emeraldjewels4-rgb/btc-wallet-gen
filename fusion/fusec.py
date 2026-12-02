@@ -103,7 +103,7 @@ def tokenize(src):
             # hex
             if c == "0" and i + 1 < n and src[i + 1] in "xX":
                 j = i + 2
-                while j < n and (src[j].isxdigit() or src[j] == "_"):
+                while j < n and (src[j] in "0123456789abcdefABCDEF" or src[j] == "_"):
                     j += 1
                 num = src[i:j]
             else:

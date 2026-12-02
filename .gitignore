@@ -42,3 +42,4 @@ cache/
 /pr-body.md
 /pr-body-umask.md
 
+__pycache__/
