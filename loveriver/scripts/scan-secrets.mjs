@@ -95,6 +95,10 @@ for (const [, path] of paths) {
 const PUBLIC_TEST_PHRASES = new Set([
   'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about',
   'legal winner thank year wave sausage worth useful legal winner thank yellow',
+  // Hardhat's standard development mnemonic, documented publicly and used by the
+  // simulated chain in hardhat.config.js and test/local-chain.mjs. It funds
+  // throwaway accounts only, so it is a fixture rather than wallet material.
+  'test test test test test test test test test test test junk',
 ]);
 
 // Function words that are deliberately absent from the BIP-39 English list.
