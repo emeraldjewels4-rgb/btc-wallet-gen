@@ -86,7 +86,7 @@ BSC_RPC_URL=https://bsc-testnet-dataseed.bnbchain.org
 TREASURY_PRIVATE_KEY=0x…        # fund this address with tBNB
 ```
 
-Get tBNB from the official faucet, <https://www.bnbchain.org/en/testnet-faucet>: 0.3 tBNB per address per 24h, and the address must hold ≥0.002 BNB on mainnet as an anti-bot check. If that's a problem, the QuickNode, Chainstack or Chainlink BSC faucets don't require it. One drip covers the whole rehearsal (deploy ≈0.001 tBNB, all 10,004 transfers ≈0.05 tBNB).
+Get tBNB from the official faucet, <https://www.bnbchain.org/en/testnet-faucet>: 0.3 tBNB per address per 24h, and the address must hold ≥0.002 BNB on mainnet as an anti-bot check. If that's a problem, the QuickNode, Chainstack or Chainlink BSC faucets don't require it. One drip covers the whole rehearsal (deploy ≈0.001 tBNB, all 10,004 recipients ≈0.013–0.026 tBNB).
 
 ```bash
 npm run deploy -- --chain bsc-testnet          # dry run
@@ -164,7 +164,7 @@ It works in `wallets/rehearse-tmp/` with a chain-local treasury, restores an exi
 
 ### 3b. The same path by hand, on real testnet
 
-The run above proves the scripts; this one proves your `.env`, RPC, funded treasury and the explorer side. The real set is 10,004 transfers, too slow to repeat while you are still learning the script, so make a throwaway set of 2 admins + 8 holders in its own folder, with the real per-wallet amounts:
+The run above proves the scripts; this one proves your `.env`, RPC, funded treasury and the explorer side. The real set is 10,004 recipients paid in 21 batched transactions, too slow to repeat while you are still learning the script, so make a throwaway set of 2 admins + 8 holders in its own folder, with the real per-wallet amounts:
 
 ```bash
 npm run wallets -- --rehearsal
@@ -206,7 +206,7 @@ npm run distribute -- --chain bsc-testnet --limit 50 --live
 - treasury still has BNB for gas
 - `npm run audit -- --chain bsc-testnet` reports `paid 55/10004` with `short`, `overpaid` and `unreadable` at 0 — the rest are unpaid because the rehearsal stops at 55, so it exits 1 by design
 
-A full testnet run of all 10,004 wallets is optional — it costs ~0.05 tBNB and a couple of hours, and the small-set rehearsal above has already exercised the same code. If you want the real set on testnet too, drop `--wallets` and `--rehearsal` and run the same commands.
+A full testnet run of all 10,004 wallets is optional — it costs ~0.013–0.026 tBNB and a couple of hours, and the small-set rehearsal above has already exercised the same code. If you want the real set on testnet too, drop `--wallets` and `--rehearsal` and run the same commands.
 
 `wallets/distribute-state.<chainId>-<token>.json` records each transfer right after it confirms. The scope is in the name, so the testnet rehearsal cannot make the mainnet run read as already paid; keep the file, and rerunning the same command skips paid addresses and resumes at the next one.
 
