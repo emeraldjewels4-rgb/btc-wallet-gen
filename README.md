@@ -751,33 +751,37 @@ silencing it quietly.
 ## Before a commit
 
 `hooks/pre-commit` runs the scanner over exactly what is staged, so a commit that
-carries a seed phrase, a private key or a real `.env` file never gets created:
+carries a seed phrase, a private key or a real `.env` file never gets created.
+Turn it on once per clone:
 
 ```sh
-chmod +x hooks/pre-commit
 git config core.hooksPath hooks
 ```
 
-CI runs the same scanner over every tracked file, so `git commit --no-verify`
-does not get a key past the branch. The templates stay usable: a path ending in
-`.example` is never treated as a real environment file, `.env.example`'s
-all-zero key and `XXX/YYY/ZZZ` webhook are recognised placeholders, and a phrase
-is exempt only if it is one of the published BIP-39 spec vectors or Hardhat's
-documented dev mnemonic, matched by hash rather than by text.
+CI is the enforcement: the same scanner runs over every tracked file on every
+push and pull request, so a clone that skipped the command above, or a
+`git commit --no-verify`, does not get a key past the branch. The templates stay
+usable: a path ending in `.example` is never treated as a real environment file,
+`.env.example`'s all-zero key and `XXX/YYY/ZZZ` webhook are recognised
+placeholders, and a phrase is exempt only if it is one of the published BIP-39
+spec vectors or Hardhat's documented dev mnemonic, matched by hash rather than
+by text.
 
 ## Verifying before a push
 
 `hooks/pre-push` runs `npm run verify:tree -- --strict`, so a push cannot leave
-this machine from a dirty tree or from a commit that fails the suite. It stays a
-local check: the `test` job already runs the suite from a fresh checkout of the
-commit, so a CI version would only repeat it. Note the `--`: without it npm
-treats `--strict` as its own flag and the verifier runs without it. Enable the
-hook once per clone:
+this machine from a dirty tree or from a commit that fails the suite. Enable it
+the same way, once per clone:
 
 ```sh
-chmod +x hooks/pre-push
 git config core.hooksPath hooks
 ```
+
+CI is again the enforcement: the `test` job runs the same suite on every push
+and pull request from a fresh checkout of the commit, so a clone without the
+hook is still held to it, and the hook only buys the answer before the push
+rather than after. Note the `--`: without it npm treats `--strict` as its own
+flag and the verifier runs without it.
 
 Bypass a single push with `git push --no-verify`. Expect several minutes: the
 check clones the repository, installs from the committed lockfile and runs the
