@@ -20,9 +20,7 @@ import { startFakeSlack } from './fake-slack.mjs';
 import { chainAccount, startChain } from './local-chain.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const PORT = 8548;
 const CHAIN_ID = 11155111;
-const RPC = `http://127.0.0.1:${PORT}`;
 const AUDIT = join(tmpdir(), 'sepolia-call-test-audit.jsonl');
 // The spend anchor beside the log: reset it whenever the log is reset, or the
 // next run is refused for contradicting a ledger this test cleared on purpose.
@@ -34,13 +32,6 @@ const DATA_BYTES = 36;
 // would fail the suite for a reason that has nothing to do with the size limit
 // being tested.
 const OVERSIZED = join(tmpdir(), 'sepolia-call-test-oversized.hex');
-
-const chain = defineChain({
-  id: CHAIN_ID,
-  name: 'Sepolia rehearsal',
-  nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
-  rpcUrls: { default: { http: [RPC] } },
-});
 
 let failures = 0;
 const outputs = [];
@@ -82,24 +73,31 @@ function runCall(args, key) {
   });
 }
 
-// The simulated chain from hardhat.config.js, as a child process. Starting and
-// stopping it is bounded, so a chain that will not come up or will not stop
-// fails the suite rather than hanging it (see test/local-chain.mjs).
+// The simulated chain from hardhat.config.js, as a child process. It picks its
+// own free port, and starting and stopping it are bounded, so a chain that will
+// not come up or will not stop fails the suite rather than hanging it (see
+// test/local-chain.mjs).
 let rehearsal;
 try {
   rehearsal = await startChain({
-    port: PORT,
     network: 'sepolia',
     chainId: CHAIN_ID,
     label: 'the Sepolia rehearsal chain',
   });
 } catch (err) {
-  console.error(`could not start the Sepolia rehearsal chain on port ${PORT}: ${err.message}`);
-  console.error('another local node may be using that port');
+  console.error(`could not start the Sepolia rehearsal chain: ${err.message}`);
   process.exit(1);
 }
 
 try {
+  const RPC = rehearsal.url;
+  const chain = defineChain({
+    id: CHAIN_ID,
+    name: 'Sepolia rehearsal',
+    nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
+    rpcUrls: { default: { http: [RPC] } },
+  });
+
   rmSync(AUDIT, { force: true });
   rmSync(ANCHOR, { force: true });
 
