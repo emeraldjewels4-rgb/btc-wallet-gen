@@ -212,7 +212,11 @@ A full testnet run of all 10,004 wallets is optional — it costs ~0.05 tBNB and
 
 ## 4. Fund mainnet gas
 
-10,004 transfers at ~51,000 gas each ≈ 510M gas; at BSC's ~0.05–0.1 gwei that is **0.03–0.05 BNB**, plus ~0.7M gas for the deploy. Send **0.15 BNB** to the treasury for headroom.
+Recipients are paid through `batchTransfer`, up to 500 per transaction, so the 10,004 recipients take 21 transactions rather than 10,004 — roughly 256M gas in total, half what one transfer per wallet would cost.
+
+Per transaction, measured on a local chain at the real amounts: the deploy ~655,000 gas, a 5-recipient batch ~155,000 gas, and a full 500-recipient batch ~12.8M gas (~25,500 gas per recipient, because each recipient's storage write happens inside one shared transaction instead of behind its own 21,000 base cost and calldata). A 500-recipient batch sits well inside the block gas limit, which is why the batch size is capped there.
+
+So the distribution is ~256M gas: at BSC's ~0.05–0.1 gwei that is **~0.013–0.026 BNB**, and the deploy adds a rounding error on top. Send **0.15 BNB** to the treasury anyway, so a gas-price spike or a resumed rerun cannot run dry.
 
 **Check:** `https://bscscan.com/address/TREASURY` shows the BNB balance before you deploy.
 
