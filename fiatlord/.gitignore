@@ -52,6 +52,7 @@
 !/x10_agent.py
 !/x10_deploy.py
 !/x10_fuse.py
+!/x10_lover_events.py
 !/test_x10_ai_review.py
 !/test_x10_agent.py
 # The live check's own regression test: it drives build/check_live.py against a
