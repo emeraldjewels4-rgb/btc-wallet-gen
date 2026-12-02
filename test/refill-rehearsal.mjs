@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * End-to-end rehearsal for refill.mjs on a local Ganache chain with fake funds.
+ * End-to-end rehearsal for refill.mjs on a local Hardhat chain with fake funds.
  *
  * This exercises the LIVE send path: real signing, real transactions broadcast to
  * a throwaway chain, real receipts. Nothing of value is involved.
@@ -13,12 +13,11 @@ import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import ganache from 'ganache';
 import { createPublicClient, defineChain, formatEther, http } from 'viem';
 import { startFakeSlack } from './fake-slack.mjs';
+import { chainAccount, startChain } from './local-chain.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const PORT = 8547;
 const CHAIN_ID = 31337;
 const AUDIT = join(tmpdir(), 'refill-rehearsal-audit.jsonl');
 const DRY_AUDIT = join(tmpdir(), 'refill-rehearsal-dry.jsonl');
@@ -28,14 +27,6 @@ const DRY_AUDIT = join(tmpdir(), 'refill-rehearsal-dry.jsonl');
 const ANCHOR = `${AUDIT}.state.json`;
 const DRY_ANCHOR = `${DRY_AUDIT}.state.json`;
 const TARGET = '0x7f9ab3c4d5e6f708192a3b4c5d6e7f8091a2b3c4';
-const RPC = `http://127.0.0.1:${PORT}`;
-
-const chain = defineChain({
-  id: CHAIN_ID,
-  name: 'Rehearsal chain',
-  nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
-  rpcUrls: { default: { http: [RPC] } },
-});
 
 let failures = 0;
 const outputs = [];
@@ -78,33 +69,43 @@ function runRefill(args, key) {
   });
 }
 
-const server = ganache.server({
-  chain: { chainId: CHAIN_ID },
-  wallet: { deterministic: true, totalAccounts: 10, defaultBalance: 1000 },
-  logging: { quiet: true },
-});
+// The simulated chain from hardhat.config.js, as a child process. It picks its
+// own free port, and starting and stopping it are bounded, so a chain that will
+// not come up or will not stop fails the suite rather than hanging it (see
+// test/local-chain.mjs).
+let rehearsal;
+try {
+  rehearsal = await startChain({
+    network: 'local',
+    chainId: CHAIN_ID,
+    label: 'the rehearsal chain',
+  });
+} catch (err) {
+  console.error(`could not start the rehearsal chain: ${err.message}`);
+  process.exit(1);
+}
 
 try {
+  const RPC = rehearsal.url;
+  const chain = defineChain({
+    id: CHAIN_ID,
+    name: 'Rehearsal chain',
+    nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
+    rpcUrls: { default: { http: [RPC] } },
+  });
+
   rmSync(AUDIT, { force: true });
   rmSync(DRY_AUDIT, { force: true });
   rmSync(ANCHOR, { force: true });
   rmSync(DRY_ANCHOR, { force: true });
 
-  try {
-    await server.listen(PORT);
-  } catch (err) {
-    console.error(`could not start the rehearsal chain on port ${PORT}: ${err.message}`);
-    console.error('another local node may be using that port');
-    process.exit(1);
-  }
-
   slack = await startFakeSlack();
   alertSlack = await startFakeSlack();
   warningSlack = await startFakeSlack();
-  const accounts = server.provider.getInitialAccounts();
-  const [treasuryAddress, treasury] = Object.entries(accounts)[0];
-  const key = treasury.secretKey.startsWith('0x') ? treasury.secretKey : `0x${treasury.secretKey}`;
-  if (!/^0x[0-9a-fA-F]{64}$/.test(key)) throw new Error('ganache did not expose a usable treasury key');
+  const treasury = chainAccount(0);
+  const treasuryAddress = treasury.address;
+  const key = treasury.key;
+  if (!/^0x[0-9a-fA-F]{64}$/.test(key)) throw new Error('the rehearsal chain did not yield a usable treasury key');
 
   const publicClient = createPublicClient({ chain, transport: http(RPC) });
   const balance = async () => formatEther(await publicClient.getBalance({ address: TARGET }));
@@ -253,7 +254,14 @@ try {
     console.log('\nREHEARSAL PASSED');
   }
 } finally {
-  await server.close();
+  if (rehearsal) {
+    try {
+      await rehearsal.stop();
+    } catch (err) {
+      console.error(`\nREHEARSAL FAILED: ${err.message}; the checks above passed, but the run cannot be trusted to have shut down cleanly`);
+      process.exit(1);
+    }
+  }
   await slack?.close();
   await alertSlack?.close();
   await warningSlack?.close();

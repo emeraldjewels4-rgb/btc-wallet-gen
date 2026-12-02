@@ -322,7 +322,7 @@ Limits worth knowing:
   instead. Keep both, and delete the anchor only when the log was rebuilt on
   purpose.
 - Rehearse on Sepolia with a throwaway key before pointing this at mainnet funds.
-- `npm run rehearse` starts a local Ganache chain with fake funds and drives the
+- `npm run rehearse` starts a local Hardhat chain with fake funds and drives the
   live send path end to end: five signed transactions, cap and budget refusals,
   dry-run, and audit-log assertions.
 
@@ -397,7 +397,7 @@ Dry run by default; `--live` requires both caps. Rails enforced before signing:
   refused instead of being read as zero spent
 - the key comes from `TREASURY_PRIVATE_KEY` and is never printed or audited
 
-`npm run test:sepolia-call` drives it against a local Ganache node pinned to
+`npm run test:sepolia-call` drives it against a local Hardhat node pinned to
 chain 11155111: dry run, both caps, the wrong-chain refusal, calldata limits, and
 a real signed transaction whose calldata is verified on chain.
 
@@ -715,7 +715,7 @@ The chain is:
 - `npm run test:monthly` - calendar-month and YTD roll-ups, fees, skip and guard
 - `npm run test:wallet` - BIP-39/84 derivation, xpub/tpub watch-only, key refusals
 - `npm run test:sepolia-call` - Sepolia calldata sender: dry run, caps, wrong-chain refusal, live send
-- `npm run rehearse` - EVM refill on a local Ganache chain with fake funds
+- `npm run rehearse` - EVM refill on a local Hardhat chain with fake funds
 - `npm run rehearse:btc` - PSBT signing, independent signature check and refusals on a regtest-style network
 - `npm run verify:tree` - clone HEAD into a temp directory, `npm ci` from the committed
   lockfile and run the whole suite there, so ignored files and uncommitted edits cannot
