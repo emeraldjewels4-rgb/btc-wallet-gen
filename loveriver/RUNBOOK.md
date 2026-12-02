@@ -116,7 +116,7 @@ npm run deploy -- --chain bsc-testnet --live
 - dry run shows the right `deployer`/`treasury` and `BNB Smart Chain Testnet (97)`
 - live run prints `verified name=loveriver symbol=LOVER decimals=18 supply=0 cap=69999999991000000000000000000` (mint-on-demand: supply starts at zero; cap bounds it)
 - `deployments/97.json` exists
-- <https://testnet.bscscan.com/token/ADDRESS> shows total supply 69,999,999,991 held by one address (token indexing can lag a minute)
+- <https://testnet.bscscan.com/token/ADDRESS> shows total supply 0 and the treasury holding 0 tokens (mint-on-demand: supply starts at zero; token indexing can lag a minute)
 
 ## 2. Verify the source on testnet BscScan
 
@@ -203,7 +203,7 @@ npm run distribute -- --chain bsc-testnet --wallets wallets/rehearsal --rehearsa
 - the dry run prints `mode rehearsal: this set pays 58803988000000000000000000 of …` and all 10 transfers, then `add --live to send.`
 - the live run gets the treasury key (one passphrase prompt), and ends `done: 10 transfers this run, 10/10 recipients paid`
 - the rerun prints `recipients 10 (10 already sent, 0 pending)` and ends `done: 0 transfers this run, 10/10 recipients paid`
-- `npm run audit -- --chain bsc-testnet --wallets wallets/rehearsal` → `paid 10/10`, `unpaid`/`short`/`overpaid`/`unreadable` all 0, treasury holds the 69,999,999,991 − 58,803,988 remainder, exit 0
+- `npm run audit -- --chain bsc-testnet --wallets wallets/rehearsal` → `paid 10/10`, `unpaid`/`short`/`overpaid`/`unreadable` all 0, treasury 0 base units (mint-on-demand: only the paid-out supply exists), exit 0
 
 `--rehearsal` is refused with `--chain bsc`, so it can never be used on mainnet. The rehearsal set keeps its own state file in `wallets/rehearsal/`, so it does not touch the real run's progress. Delete `wallets/rehearsal/` once the real distribution is underway.
 
@@ -220,7 +220,7 @@ npm run distribute -- --chain bsc-testnet --limit 50 --live
 
 **Check:**
 - `node -e 'const fs=require("node:fs");const f=fs.readdirSync("wallets").find((n)=>n.startsWith("distribute-state.97-"));console.log(Object.keys(JSON.parse(fs.readFileSync("wallets/"+f)).sent).length)'` → 5, then 55
-- treasury token balance fell by exactly 7,009,990 after the admins, then 50 transfers moved 349,999,950
+- supply grows as rewards are minted: 5 admins receive 1,401,998 each, then 50 holders 6,999,999 each (treasury token balance stays 0 throughout)
 - each new admin address holds 1,401,998 and each new holder 6,999,999 on the explorer
 - treasury still has BNB for gas
 - `npm run audit -- --chain bsc-testnet` reports `paid 55/10004` with `short`, `overpaid` and `unreadable` at 0 — the rest are unpaid because the rehearsal stops at 55, so it exits 1 by design
@@ -254,7 +254,7 @@ npm run deploy -- --chain bsc          # dry run
 npm run deploy -- --chain bsc --live
 ```
 
-**Check:** dry run says `BNB Smart Chain (56)` and the supply line is right — then confirm the live output shows the same read-back line, `deployments/56.json` exists, and the token page at `https://bscscan.com/token/ADDRESS` shows 69,999,999,991.
+**Check:** dry run says `BNB Smart Chain (56)` and the supply line is right — then confirm the live output shows the same read-back line, `deployments/56.json` exists, and the token page at `https://bscscan.com/token/ADDRESS` shows 0 (mint-on-demand: supply starts at zero and grows as rewards are paid).
 
 ## 6. Verify the source on mainnet
 
@@ -278,7 +278,7 @@ npm run distribute -- --chain bsc --limit 500 --live
 After each chunk of 500:
 
 - state count rises by 500
-- treasury token balance falls by exactly **3,499,999,500**
+- supply grows by **3,499,999,500** (500 × 6,999,999) as rewards are minted; treasury token balance stays 0
 - one sampled holder has 6,999,999
 
 Repeat until 10,004 recipients are paid, or drop `--limit` to run the remainder in one go — recipients are sent in batches of up to 500 per transaction, so a full run is a few dozen transactions rather than 10,004.
@@ -299,7 +299,7 @@ npm run audit -- --chain bsc
 
 The `mode` line says how it reads balances: `multicall3 at 0xcA11…` normally, or `individual balanceOf calls` on a node without multicall3 (a local dev chain, a private node) — same result, 10,004 calls instead of 21, so it takes minutes rather than seconds. A multicall that fails mid-run drops to individual calls for the rest of that run and says so.
 
-- `totalSupply` = 69,999,999,991
+- `totalSupply` = 69,999,999,991 (the planned allocation, minted on demand during distribution)
 - Holders tab = 10,004 addresses
 - Treasury token balance = 0 (only BNB gas dust left)
 - State file has 10,004 entries
