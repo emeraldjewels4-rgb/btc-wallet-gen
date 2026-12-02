@@ -25,6 +25,11 @@ const live = process.argv.includes('--live');
 const token = JSON.parse(readFileSync(join(root, 'token.json'), 'utf8'));
 const artifact = JSON.parse(readFileSync(join(root, 'build', 'LoverRiver.json'), 'utf8'));
 
+const uncapped = process.argv.includes('--uncapped');
+const capFlag = flag('cap');
+const defaultCap = BigInt(token.totalSupply) * 10n ** BigInt(token.decimals);
+const cap = uncapped ? 0n : (capFlag === undefined ? defaultCap : BigInt(capFlag));
+
 let privateKey;
 try {
   privateKey = await loadPrivateKey(root, process.env.DEPLOYER_PRIVATE_KEY ?? process.env.TREASURY_PRIVATE_KEY);
@@ -55,7 +60,7 @@ const publicClient = createPublicClient({ chain, transport });
 const walletClient = createWalletClient({ account, chain, transport });
 
 console.log(`token     ${token.name} (${token.symbol}), ${token.decimals} decimals`);
-console.log(`supply    mint-on-demand (starts at 0; no fixed supply)`);
+console.log(`supply    mint-on-demand (starts at 0; cap = ${cap === 0n ? 'none (unlimited)' : cap})`);
 console.log(`chain     ${chain.name} (${chain.id})`);
 console.log(`deployer  ${account ? account.address : '(set TREASURY_PRIVATE_KEY to deploy)'}`);
 console.log(`treasury  ${treasury ?? '(the deployer)'} (receives the whole supply)`);
@@ -89,7 +94,7 @@ if (balance === 0n) {
 const hash = await walletClient.deployContract({
   abi: artifact.abi,
   bytecode: artifact.bytecode,
-  args: [treasury],
+  args: [treasury, cap],
   account,
   chain,
 });
@@ -104,12 +109,13 @@ const address = receipt.contractAddress;
 const read = (functionName, args = []) =>
   publicClient.readContract({ address, abi: artifact.abi, functionName, args });
 
-const [name, symbol, decimals, onChainSupply, treasuryBalance] = await Promise.all([
+const [name, symbol, decimals, onChainSupply, treasuryBalance, onChainCap] = await Promise.all([
   read('name'),
   read('symbol'),
   read('decimals'),
   read('totalSupply'),
   read('balanceOf', [treasury]),
+  read('CAP'),
 ]);
 
 const ok =
@@ -117,7 +123,8 @@ const ok =
   symbol === token.symbol &&
   Number(decimals) === token.decimals &&
   onChainSupply === 0n &&
-  treasuryBalance === 0n;
+  treasuryBalance === 0n &&
+  onChainCap === cap;
 if (!ok) {
   console.error('deployed contract does not read back as expected', {
     name,
@@ -134,6 +141,7 @@ const record = {
   symbol,
   decimals: Number(decimals),
   totalSupply: onChainSupply.toString(),
+  cap: onChainCap.toString(),
   address,
   chainId: chain.id,
   treasury,
@@ -147,7 +155,7 @@ mkdirSync(outDir, { recursive: true });
 writeFileSync(join(outDir, `${chain.id}.json`), `${JSON.stringify(record, null, 2)}\n`);
 
 console.log(`\ndeployed  ${address}`);
-console.log(`verified  name=${name} symbol=${symbol} decimals=${decimals} supply=${onChainSupply}`);
+console.log(`verified  name=${name} symbol=${symbol} decimals=${decimals} supply=${onChainSupply} cap=${onChainCap}`);
 console.log(`treasury holds ${treasuryBalance} base units`);
 console.log(`record    deployments/${chain.id}.json`);
 if (chain.blockExplorers) {

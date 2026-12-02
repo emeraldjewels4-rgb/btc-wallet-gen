@@ -77,7 +77,7 @@ const aliceWallet = createWalletClient({ account: aliceSigner, chain, transport 
 const deployHash = await treasuryWallet.deployContract({
   abi: artifact.abi,
   bytecode: artifact.bytecode,
-  args: [treasury],
+  args: [treasury, 0n],
 });
 const deployReceipt = await publicClient.waitForTransactionReceipt({ hash: deployHash });
 const token = deployReceipt.contractAddress;
@@ -101,7 +101,7 @@ check('mint-on-demand: owner is treasury', owner.toLowerCase() === treasury.toLo
 
 // Constructor rejects zero treasury.
 await expectRevert('constructor rejects zero treasury', async () => treasuryWallet.deployContract({
-  abi: artifact.abi, bytecode: artifact.bytecode, args: ['0x0000000000000000000000000000000000000000'],
+  abi: artifact.abi, bytecode: artifact.bytecode, args: ['0x0000000000000000000000000000000000000000', 0n],
 }));
 
 // 2. mint (operator only, no cap).
@@ -131,6 +131,34 @@ await expectRevert('mint to zero address reverts', async () => treasuryWallet.wr
 // non-owner cannot mint.
 await expectRevert('non-owner cannot mint', async () => aliceWallet.writeContract({
   address: token, abi: artifact.abi, functionName: 'mint', args: [alice, mintAmount],
+}));
+
+// 2b. Mint cap enforcement (capped deploy).
+const capTokens = 500n * 10n ** 18n;
+const cappedDeployHash = await treasuryWallet.deployContract({
+  abi: artifact.abi, bytecode: artifact.bytecode, args: [treasury, capTokens],
+});
+const cappedReceipt = await publicClient.waitForTransactionReceipt({ hash: cappedDeployHash });
+const cappedToken = cappedReceipt.contractAddress;
+const cappedCap = await publicClient.readContract({ address: cappedToken, abi: artifact.abi, functionName: 'CAP' });
+check('cap: immutable CAP recorded', cappedCap === capTokens);
+// mint up to cap succeeds
+const capMintHash = await treasuryWallet.writeContract({
+  address: cappedToken, abi: artifact.abi, functionName: 'mint', args: [treasury, capTokens],
+});
+const capMintReceipt = await publicClient.waitForTransactionReceipt({ hash: capMintHash });
+check('cap: mint up to cap succeeds', capMintReceipt.status === 'success');
+// mint beyond cap reverts
+await expectRevert('cap: mint beyond cap reverts', async () => treasuryWallet.writeContract({
+  address: cappedToken, abi: artifact.abi, functionName: 'mint', args: [treasury, 1n],
+}));
+// payReward beyond cap reverts
+await expectRevert('cap: payReward beyond cap reverts', async () => treasuryWallet.writeContract({
+  address: cappedToken, abi: artifact.abi, functionName: 'payReward', args: [alice, 1n],
+}));
+// batchPayReward beyond cap reverts
+await expectRevert('cap: batchPayReward beyond cap reverts', async () => treasuryWallet.writeContract({
+  address: cappedToken, abi: artifact.abi, functionName: 'batchPayReward', args: [[alice], [1n]],
 }));
 
 // 3. payReward mints to recipient.

@@ -54,7 +54,11 @@ if (!treasury) {
   process.exit(1);
 }
 
-const args = encodeAbiParameters([{ type: 'address', name: 'treasury' }], [treasury]).slice(2);
+const cap = deployment?.cap ? BigInt(deployment.cap) : 0n;
+const args = encodeAbiParameters(
+  [{ type: 'address', name: 'treasury' }, { type: 'uint256', name: 'cap' }],
+  [treasury, cap],
+).slice(2);
 writeFileSync(join(outDir, 'constructor-args.txt'), `${args}\n`);
 console.log(`treasury    ${treasury}`);
 console.log(`constructor ${args}  -> build/constructor-args.txt`);

@@ -73,6 +73,25 @@ Distribution reads whichever form it finds and refuses to run if the keystore an
 npm run keystore -- decrypt --address 0x...   # writes wallets/0x....key, mode 0600
 ```
 
+## 0b. Operator key hardening (multisig / timelock)
+
+Because minting is unlimited and gated only by the owner, a single EOA treasury key is a single point of failure: anyone who holds it can mint unlimited supply. For production, put the operator behind a multisig and/or timelock rather than a hot EOA.
+
+- **Multisig (e.g. Gnosis Safe):** deploy with `--treasury <safe-address>` so the Safe becomes `owner()`. Every `mint`/`payReward`/`batchPayReward`/`operatorTransfer` then requires M-of-N signatures. The Safe address is recorded in `deployments/<chainId>.json` as `treasury`.
+- **Timelock (OpenZeppelin `TimelockController`):** make the Timelock the owner and the multisig the proposer/executor, so operator actions are queued for a delay (e.g. 48h) before execution, giving time to react to a compromised signer.
+- **Hot-key compromise response:** since there is no pause or rescue, the only mitigation is rotating the owner. Plan this before launch: keep a recovery multisig as a separate owner candidate and document the transfer-ownership procedure.
+- **Key hygiene:** keep the treasury key off the deploy machine once distribution is done; move remaining BNB out and retire the key.
+
+## 0c. Mint cap (safer default)
+
+The contract takes an immutable `cap` in the constructor. `0` means unlimited (the original behavior); any positive value bounds `totalSupply()` so minting cannot exceed the ceiling even if the key is compromised.
+
+- **Default:** `npm run deploy` uses the planned total supply from `token.json` (69,999,999,991 tokens) as the cap. This is the safer default: rewards can be minted up to the declared allocation and no further.
+- **Override:** `npm run deploy -- --chain bsc-testnet --live --cap 1000000000000000000` sets a custom cap (base units).
+- **Uncapped:** `npm run deploy -- --chain bsc-testnet --live --uncapped` restores unlimited minting. Use only when you genuinely need unbounded supply.
+- **Permanence:** the cap is `immutable`; it cannot be changed after deploy. Choose it deliberately. If you need a mutable ceiling, fork the contract to make `CAP` a storage variable guarded by a timelock instead.
+- **Verification:** `npm run verify:input` ABI-encodes both `treasury` and `cap`; BscScan Exact Match requires both.
+
 ## 1. Deploy to testnet (Chapel, chain 97)
 
 ```bash
@@ -95,7 +114,7 @@ npm run deploy -- --chain bsc-testnet --live
 
 **Check:**
 - dry run shows the right `deployer`/`treasury` and `BNB Smart Chain Testnet (97)`
-- live run prints `verified name=loveriver symbol=LOVER decimals=18 supply=0` (mint-on-demand: supply starts at zero)
+- live run prints `verified name=loveriver symbol=LOVER decimals=18 supply=0 cap=69999999991000000000000000000` (mint-on-demand: supply starts at zero; cap bounds it)
 - `deployments/97.json` exists
 - <https://testnet.bscscan.com/token/ADDRESS> shows total supply 69,999,999,991 held by one address (token indexing can lag a minute)
 
