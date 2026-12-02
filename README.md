@@ -12,7 +12,9 @@ No network calls, no file writes, no telemetry.
 npm install
 ```
 
-Requires Node 18 or newer.
+Requires Node 18 or newer. The install also turns on this repository's git
+hooks - the commit-time secret scan and the push-time clean-tree check - as
+[promised below](#before-a-commit).
 
 Released under the [MIT License](LICENSE).
 
@@ -725,6 +727,10 @@ The chain is:
   lockfile and run the whole suite there, so ignored files and uncommitted edits cannot
   influence the result; `--strict` refuses to run on a dirty tree and `--keep` leaves the
   checkout behind
+- `npm run test:hooks` - the installer behind `prepare`: it configures a clone, is
+  idempotent, replaces a deliberate setting only after naming it, does nothing outside a
+  checkout or inside someone else's repository, and leaves `--no-verify` working for a
+  commit and a push
 
 Every script exits non-zero on failure and ends with a `... TESTS PASSED` or
 `... REHEARSAL PASSED` banner. No real network, funds, webhook or `.env` secret is
@@ -751,10 +757,14 @@ silencing it quietly.
 ## Before a commit
 
 `hooks/pre-commit` runs the scanner over exactly what is staged, so a commit that
-carries a seed phrase, a private key or a real `.env` file never gets created:
+carries a seed phrase, a private key or a real `.env` file never gets created. It
+is on as soon as dependencies are installed: `npm install` and `npm ci` both run
+`prepare`, which runs `install-hooks.mjs` and sets `core.hooksPath=hooks` in that
+clone - locally, never globally, and it names any value it replaces. A clone
+where that step was skipped (`npm ci --ignore-scripts`) can be switched on by
+hand:
 
 ```sh
-chmod +x hooks/pre-commit
 git config core.hooksPath hooks
 ```
 
@@ -768,20 +778,16 @@ documented dev mnemonic, matched by hash rather than by text.
 ## Verifying before a push
 
 `hooks/pre-push` runs `npm run verify:tree -- --strict`, so a push cannot leave
-this machine from a dirty tree or from a commit that fails the suite. CI runs
-the same command as its own job, so a clone without the hook configured is
-still held to it. Note the
-`--`: without it npm treats `--strict` as its own flag and the verifier runs
-without it. Enable the hook once per clone:
+this machine from a dirty tree or from a commit that fails the suite. It is
+enabled by the same install step as the commit hook (`install-hooks.mjs`), and CI
+runs the same command as its own job, so a clone without the hooks is still held
+to it. Note the `--`: without it npm treats `--strict` as its own flag and the
+verifier runs without it.
 
-```sh
-chmod +x hooks/pre-push
-git config core.hooksPath hooks
-```
-
-Bypass a single push with `git push --no-verify`. Expect several minutes: the
-check clones the repository, installs from the committed lockfile and runs the
-full suite inside the clone.
+Bypass a single commit or push with `git commit --no-verify` / `git push
+--no-verify`. Expect several minutes for a push: the check clones the
+repository, installs from the committed lockfile and runs the full suite inside
+the clone.
 
 ## Continuous integration
 
