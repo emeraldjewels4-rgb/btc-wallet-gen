@@ -486,6 +486,9 @@ if (process.platform === 'win32') {
   );
 }
 
+// The Linux checks above left the file at 0644 to test the refusal; put it back
+// to 0600 so the line-ending check below tests the phrase, not the mode.
+if (process.platform !== 'win32') chmodSync(phraseFile, 0o600);
 writeFileSync(phraseFile, `${VECTOR}\r\n`);
 run = await runWallet(['--restore', '--count', '1', '--phrase-file', phraseFile], '');
 check('a Windows line ending is not part of the phrase', run.code === 0 && run.out.includes(EXPECTED_0), run.out);

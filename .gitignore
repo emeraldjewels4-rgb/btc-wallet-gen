@@ -22,6 +22,10 @@ node_modules/
 /loveriver/build/
 /loveriver/.env
 
+# Left behind by `hardhat node` when the rehearsals run the simulated chain.
+artifacts/
+cache/
+
 # Seed-phrase backups written inside the repo, e.g. the README's
 # `node wallet.mjs --phrase-only > seed.txt`. The bare names are anchored to the
 # root with a leading slash so a fixture at test/fixtures/seed.txt is still
