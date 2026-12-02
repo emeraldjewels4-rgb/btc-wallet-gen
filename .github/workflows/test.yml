@@ -50,3 +50,11 @@ jobs:
 
       - name: Run tests
         run: npm test
+
+      - name: Install loveriver dependencies
+        working-directory: loveriver
+        run: npm ci
+
+      - name: Run loveriver contract tests
+        working-directory: loveriver
+        run: npm test

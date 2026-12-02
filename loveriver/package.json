@@ -14,7 +14,9 @@
     "distribute": "node scripts/distribute.mjs",
     "audit": "node scripts/audit.mjs",
     "rehearse": "node scripts/rehearse.mjs",
-    "scan:secrets": "node scripts/scan-secrets.mjs"
+    "scan:secrets": "node scripts/scan-secrets.mjs",
+    "test": "node test/contract.test.mjs",
+    "test:contract": "node test/contract.test.mjs"
   },
   "dependencies": {
     "@openzeppelin/contracts": "^5.6.1",
