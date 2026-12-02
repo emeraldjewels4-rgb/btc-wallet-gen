@@ -10,7 +10,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createPublicClient, createWalletClient, defineChain, http, isAddress } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
-import { chainAccount, startChain } from './local-chain.mjs';
+import { chainAccount, startChain } from '../../test/local-chain.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const artifactPath = join(root, 'build', 'LoverRiver.json');
