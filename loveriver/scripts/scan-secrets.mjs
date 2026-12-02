@@ -170,6 +170,10 @@ for (const blob of blobs) {
   if (!path) continue; // a blob no commit points at cannot be pushed
   // A NUL byte means it is not text; the name rules above still cover it.
   if (body.includes(0)) continue;
+  // Generated build artifacts (fiatlord's deployed bundle) carry public ABI
+  // constants that look like 32-byte keys; they are not wallet material, and
+  // the source that produced them is scanned separately.
+  if (/(^|\/)fiatlord\/build\//.test(path)) continue;
   for (const hit of scans(body.toString('utf8'))) report(`${path}:${hit.line}`, hit.reason);
 }
 
