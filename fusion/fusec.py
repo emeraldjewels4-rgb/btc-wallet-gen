@@ -565,7 +565,7 @@ class Parser:
             # function call
             if self.peek().kind == "PUNCT" and self.peek().value == "(":
                 args = self.parse_call_args()
-                return {"kind": "Call", "callee": name, "args": args}
+                return {"kind": "Call", "callee": {"kind": "Ident", "name": name}, "args": args}
             node = {"kind": "Ident", "name": name}
             # member access / indexing
             while True:
@@ -602,17 +602,221 @@ class Parser:
         return args
 
 
+class SemanticAnalyzer:
+    """Minimal semantic pass: resolve names, validate declared types, report errors."""
+
+    BUILTIN_TYPES = {"uint256", "address", "bool", "string", "bytes32"}
+    BUILTIN_FUNCS = {"sum", "enumerate"}
+    BUILTIN_VARS = {"msg"}
+
+    def __init__(self):
+        self.errors = []
+
+    def analyze(self, ast):
+        self.errors = []
+        if ast.get("kind") == "Module":
+            gscope = self._scope(None)
+            for node in ast.get("body", []):
+                if node.get("kind") == "Contract":
+                    gscope["symbols"][node["name"]] = "contract"
+                elif node.get("kind") == "Fn":
+                    gscope["symbols"][node["name"]] = "fn"
+            for node in ast.get("body", []):
+                self._top(node, gscope)
+        return self.errors
+
+    def _scope(self, parent):
+        return {"parent": parent, "symbols": {}}
+
+    def _lookup(self, name, scope):
+        s = scope
+        while s is not None:
+            if name in s["symbols"]:
+                return True
+            s = s["parent"]
+        return name in self.BUILTIN_VARS or name in self.BUILTIN_FUNCS or name in self.BUILTIN_TYPES
+
+    def _declare(self, name, scope):
+        if name in scope["symbols"]:
+            self.errors.append(f"redeclaration of '{name}'")
+        scope["symbols"][name] = True
+
+    def _valid_type(self, tnode, scope):
+        if tnode is None:
+            return True
+        kind = tnode.get("kind")
+        if kind == "NamedType":
+            if tnode["name"] not in self.BUILTIN_TYPES:
+                self.errors.append(f"unknown type '{tnode['name']}'")
+                return False
+            return True
+        if kind == "MappingType":
+            ok = self._valid_type(tnode.get("key"), scope)
+            ok = self._valid_type(tnode.get("value"), scope) and ok
+            return ok
+        if kind == "ArrayType":
+            return self._valid_type(tnode.get("elem"), scope)
+        self.errors.append(f"invalid type node '{kind}'")
+        return False
+
+    def _top(self, node, scope):
+        kind = node.get("kind")
+        if kind == "Contract":
+            cscope = self._scope(scope)
+            for m in node.get("body", []):
+                if m.get("kind") == "LetDecl":
+                    cscope["symbols"][m["name"]] = "field"
+                elif m.get("kind") == "Fn":
+                    cscope["symbols"][m["name"]] = "method"
+                elif m.get("kind") == "EventDecl":
+                    cscope["symbols"][m["name"]] = "event"
+            for m in node.get("body", []):
+                self._member(m, cscope)
+        elif kind == "Fn":
+            self._function(node, scope)
+        elif kind == "LetDecl":
+            self._let(node, scope)
+        else:
+            self._stmt(node, scope)
+
+    def _member(self, node, scope):
+        kind = node.get("kind")
+        if kind == "LetDecl":
+            self._let(node, scope)
+        elif kind == "Fn":
+            self._function(node, scope)
+        elif kind == "EventDecl":
+            for p in node.get("params", []):
+                self._valid_type(p.get("type"), scope)
+        else:
+            self._stmt(node, scope)
+
+    def _function(self, node, parent_scope):
+        fscope = self._scope(parent_scope)
+        for p in node.get("params", []):
+            self._valid_type(p.get("type"), fscope)
+            self._declare(p["name"], fscope)
+        for stmt in node.get("body", []):
+            self._stmt(stmt, fscope)
+
+    def _let(self, node, scope):
+        self._valid_type(node.get("type"), scope)
+        if node.get("value") is not None:
+            self._expr(node["value"], scope)
+        # Avoid redeclaration errors for names pre-registered during the
+        # two-pass contract analysis (forward references).
+        if node["name"] not in scope["symbols"]:
+            self._declare(node["name"], scope)
+
+    def _stmt(self, node, scope):
+        kind = node.get("kind")
+        if kind == "LetDecl":
+            self._let(node, scope)
+        elif kind == "Require":
+            self._expr(node.get("cond"), scope)
+            if node.get("message") is not None:
+                self._expr(node["message"], scope)
+        elif kind == "Return":
+            if node.get("value") is not None:
+                self._expr(node["value"], scope)
+        elif kind == "For":
+            self._expr(node.get("iterable"), scope)
+            body_scope = self._scope(scope)
+            for v in node.get("vars", []):
+                body_scope["symbols"][v] = True
+            for s in node.get("body", []):
+                self._stmt(s, body_scope)
+        elif kind == "If":
+            self._expr(node.get("cond"), scope)
+            then_scope = self._scope(scope)
+            for s in node.get("then", []):
+                self._stmt(s, then_scope)
+            for elif_ in node.get("elifs", []):
+                self._expr(elif_.get("cond"), scope)
+                es = self._scope(scope)
+                for s in elif_.get("body", []):
+                    self._stmt(s, es)
+            if node.get("else") is not None:
+                es = self._scope(scope)
+                for s in node["else"]:
+                    self._stmt(s, es)
+        elif kind == "While":
+            self._expr(node.get("cond"), scope)
+            body_scope = self._scope(scope)
+            for s in node.get("body", []):
+                self._stmt(s, body_scope)
+        elif kind == "Emit":
+            for a in node.get("args", []):
+                self._expr(a, scope)
+        elif kind == "ExprStmt":
+            self._expr(node.get("expr"), scope)
+        else:
+            self.errors.append(f"unknown statement kind '{kind}'")
+
+    def _expr(self, node, scope):
+        if not isinstance(node, dict):
+            return
+        kind = node.get("kind")
+        if kind == "Ident":
+            if not self._lookup(node["name"], scope):
+                self.errors.append(f"undefined name '{node['name']}'")
+        elif kind in ("Number", "String", "Bool"):
+            pass
+        elif kind == "Array":
+            for it in node.get("items", []):
+                self._expr(it, scope)
+        elif kind == "UnaryOp":
+            self._expr(node.get("operand"), scope)
+        elif kind == "Await":
+            self._expr(node.get("expr"), scope)
+        elif kind == "BinOp":
+            self._expr(node.get("left"), scope)
+            self._expr(node.get("right"), scope)
+        elif kind == "Assign":
+            self._expr(node.get("target"), scope)
+            self._expr(node.get("value"), scope)
+        elif kind == "Member":
+            self._expr(node.get("object"), scope)
+        elif kind == "Index":
+            self._expr(node.get("object"), scope)
+            self._expr(node.get("index"), scope)
+        elif kind == "Call":
+            callee = node.get("callee")
+            if isinstance(callee, str):
+                if callee not in self.BUILTIN_FUNCS and callee not in self.BUILTIN_TYPES and not self._lookup(callee, scope):
+                    self.errors.append(f"undefined function '{callee}'")
+                callee = None
+            if isinstance(callee, dict) and callee.get("kind") == "Ident":
+                if not self._lookup(callee["name"], scope) and callee["name"] not in self.BUILTIN_FUNCS and callee["name"] not in self.BUILTIN_TYPES:
+                    self.errors.append(f"undefined function '{callee['name']}'")
+            elif isinstance(callee, dict):
+                self._expr(callee, scope)
+            for a in node.get("args", []):
+                self._expr(a, scope)
+        else:
+            if kind is not None:
+                self.errors.append(f"unknown expression kind '{kind}'")
+
+
+def analyze(ast):
+    """Run semantic analysis on an AST; return list of error strings."""
+    return SemanticAnalyzer().analyze(ast)
+
+
 def main():
     args = sys.argv[1:]
     show_tokens = False
+    check = False
     path = None
     for a in args:
         if a == "--tokens":
             show_tokens = True
+        elif a == "--check":
+            check = True
         else:
             path = a
     if path is None:
-        print("usage: fusec.py [--tokens] <file.fuse>", file=sys.stderr)
+        print("usage: fusec.py [--tokens|--check] <file.fuse>", file=sys.stderr)
         sys.exit(1)
     src = Path(path).read_text()
     toks = tokenize(src)
@@ -622,6 +826,14 @@ def main():
         return
     parser = Parser(toks)
     ast = parser.parse()
+    if check:
+        errs = analyze(ast)
+        if errs:
+            for e in errs:
+                print(f"error: {e}", file=sys.stderr)
+            sys.exit(1)
+        print("ok: no semantic errors")
+        return
     print(json.dumps(ast, indent=2))
 
 

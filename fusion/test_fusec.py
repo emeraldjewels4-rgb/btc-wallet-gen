@@ -157,5 +157,70 @@ class TestParsing(unittest.TestCase):
         self.assertIsNone(ast["body"][0]["body"][0]["value"])
 
 
+class TestSemantics(unittest.TestCase):
+    def _errs(self, src):
+        ast = fusec.Parser(fusec.tokenize(src)).parse()
+        return fusec.analyze(ast)
+
+    def test_example_clean(self):
+        src = open(EXAMPLE).read()
+        self.assertEqual(self._errs(src), [])
+
+    def test_undefined_name_in_let_value(self):
+        errs = self._errs("contract C { let x: uint256 = y }\n")
+        self.assertTrue(any("undefined name 'y'" in e for e in errs))
+
+    def test_undefined_name_in_function(self):
+        errs = self._errs("fn f() { let x: uint256 = z }\n")
+        self.assertTrue(any("undefined name 'z'" in e for e in errs))
+
+    def test_unknown_type_in_let(self):
+        errs = self._errs("contract C { let x: foo = 1 }\n")
+        self.assertTrue(any("unknown type 'foo'" in e for e in errs))
+
+    def test_unknown_type_in_param(self):
+        errs = self._errs("fn f(x: bar) { }\n")
+        self.assertTrue(any("unknown type 'bar'" in e for e in errs))
+
+    def test_unknown_type_in_mapping(self):
+        errs = self._errs("contract C { mapping(foo => uint256) m }\n")
+        self.assertTrue(any("unknown type 'foo'" in e for e in errs))
+
+    def test_for_loop_var_in_scope(self):
+        src = "fn f(xs: uint256[]) { for i, x in enumerate(xs) { let y: uint256 = x } }\n"
+        self.assertEqual(self._errs(src), [])
+
+    def test_for_loop_var_leaks_not_required(self):
+        # using loop var after loop is undefined
+        src = "fn f(xs: uint256[]) { for i, x in enumerate(xs) { } let y: uint256 = x }\n"
+        errs = self._errs(src)
+        self.assertTrue(any("undefined name 'x'" in e for e in errs))
+
+    def test_msg_sender_ok(self):
+        src = "contract C { let o: address = msg.sender }\n"
+        self.assertEqual(self._errs(src), [])
+
+    def test_field_reference_ok(self):
+        src = "contract C { let a: uint256 = 1\n let b: uint256 = a + 2 }\n"
+        self.assertEqual(self._errs(src), [])
+
+    def test_method_call_ok(self):
+        src = "contract C { fn g() { }\n fn f() { g() } }\n"
+        self.assertEqual(self._errs(src), [])
+
+    def test_undefined_function(self):
+        errs = self._errs("fn f() { h() }\n")
+        self.assertTrue(any("undefined function 'h'" in e for e in errs))
+
+    def test_mapping_field_ok(self):
+        src = "contract C { mapping(address => uint256) balances }\n"
+        self.assertEqual(self._errs(src), [])
+
+    def test_valid_types_all(self):
+        for t in ("uint256", "address", "bool", "string", "bytes32"):
+            src = f"contract C {{ let x: {t} = 0 }}\n" if t != "string" else f"contract C {{ let x: {t} = \"\" }}\n"
+            self.assertEqual(self._errs(src), [], msg=t)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
