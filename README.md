@@ -717,6 +717,10 @@ The chain is:
 - `npm run test:sepolia-call` - Sepolia calldata sender: dry run, caps, wrong-chain refusal, live send
 - `npm run rehearse` - EVM refill on a local Hardhat chain with fake funds
 - `npm run rehearse:btc` - PSBT signing, independent signature check and refusals on a regtest-style network
+- `npm run scan:secrets` - refuse to ship key material: a BIP-39 seed phrase, a WIF or
+  extended private key, an EVM private key, a PEM private key block, a live Slack
+  token or webhook, and a real `.env` file. The BIP-39 spec vectors, Hardhat's dev
+  mnemonic, `*.example` templates and placeholder values are exempt
 - `npm run verify:tree` - clone HEAD into a temp directory, `npm ci` from the committed
   lockfile and run the whole suite there, so ignored files and uncommitted edits cannot
   influence the result; `--strict` refuses to run on a dirty tree and `--keep` leaves the
@@ -764,7 +768,9 @@ documented dev mnemonic, matched by hash rather than by text.
 ## Verifying before a push
 
 `hooks/pre-push` runs `npm run verify:tree -- --strict`, so a push cannot leave
-this machine from a dirty tree or from a commit that fails the suite. Note the
+this machine from a dirty tree or from a commit that fails the suite. CI runs
+the same command as its own job, so a clone without the hook configured is
+still held to it. Note the
 `--`: without it npm treats `--strict` as its own flag and the verifier runs
 without it. Enable the hook once per clone:
 
@@ -776,6 +782,34 @@ git config core.hooksPath hooks
 Bypass a single push with `git push --no-verify`. Expect several minutes: the
 check clones the repository, installs from the committed lockfile and runs the
 full suite inside the clone.
+
+## Continuous integration
+
+`.github/workflows/test.yml` runs five jobs on every push and pull request, each
+one answering a single question:
+
+- **audit** (Linux) - `npm run audit:prod`, which is `npm audit --omit=dev
+  --audit-level=high`: no high or critical advisory in a package that ships with
+  the CLI.
+- **test** (Linux) - the scanner over every tracked file, then `npm test` in the
+  runner's own checkout.
+- **verify-tree** (Linux) - `npm run verify:tree -- --strict`: clone the commit,
+  `npm ci` from the committed lockfile, run the suite inside the clone. This is
+  the job that proves a commit is self-contained; `test` passing can still mean
+  the runner's checkout supplied something the commit does not.
+- **windows-files** (Windows) - `npm run test:wallet`, whose win32 branch reads a
+  real DACL through `icacls`, grants `BUILTIN\Users:R` and expects the refusal,
+  removes it again, and checks that `--out` leaves owner-only ACLs naming the
+  account. Those assertions do not exist on Linux, where the same suite takes the
+  `chmod` branch instead, so this job is the only place the ACL code runs on the
+  platform it was written for.
+- **windows-chain** (Windows) - `npm run test:chain`: starts and stops the
+  rehearsal chain and reads the process table to prove no node is left behind.
+  Windows has no signals - Node emulates them with `TerminateProcess` - so the
+  cleanup that stops a live chain child is different code from the POSIX path.
+
+The Windows jobs run the same `npm ci` and the same scripts as the Linux ones;
+what differs is the platform and the code paths that only exist on it.
 
 ## Handling the secret
 
