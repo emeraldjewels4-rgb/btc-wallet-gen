@@ -41,3 +41,6 @@ cache/
 # PR descriptions drafted locally for `gh pr create --body-file`; never part of a commit.
 /pr-body.md
 /pr-body-umask.md
+
+# Cloned reference repositories (read-only, not part of this project).
+/fiatlord/
