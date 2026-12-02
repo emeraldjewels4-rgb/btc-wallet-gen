@@ -34,39 +34,29 @@ const opened = [];
 let writeOps = 0;
 
 /**
- * ssh2 1.17.0 sometimes generates an ed25519 key its own parser rejects.
+ * The host key is RSA because ssh2 1.17.0 cannot encode a usable ed25519 one.
  *
- * `parseDERs()` in node_modules/ssh2/lib/keygen.js reads the public key from the
- * DER BIT STRING and then strips *every* leading zero byte, where only the
- * unused-bits octet should go. An ed25519 public key is 32 uniform random bytes,
- * so about one draw in 256 starts with 0x00, comes out 31 bytes long, and is
- * written into the OpenSSH private key that way.
+ * `parseDERs()` in node_modules/ssh2/lib/keygen.js reads the ed25519 public key
+ * from the DER BIT STRING and then strips *every* leading zero byte, where only
+ * the unused-bits octet should go. A public key is 32 uniform random bytes, so
+ * about one draw in 256 starts with 0x00, comes out 31 bytes long, is written
+ * into the OpenSSH private key that way, and `utils.parseKey()` then returns
+ * "Malformed OpenSSH private key" - which killed this suite before a single
+ * check ran, on a key that has nothing to do with anything under test here.
+ * Measured over 4000 draws: 11 keys came back malformed (0.28%).
  *
- * Its own parser is what rejects the short key: `utils.parseKey()` hands back an
- * `Error` ("Malformed OpenSSH private key"), and `new Server()` throws the same
- * message - "Cannot parse privateKey: Malformed OpenSSH private key". That is
- * what killed this suite before a single check ran, on a key that has nothing to
- * do with anything under test here. Measured over 4000 draws: 11 keys came back
- * malformed (0.28%), and every key `utils.parseKey()` rejected was also one
- * `new Server()` refused, so the cheaper parse is the honest check.
- *
- * So draw again until a key parses rather than fail the run on an unlucky one.
- * 32 attempts in a row miss only once in 256^32.
+ * Redrawing until one parses was the stopgap; this takes the key type whose
+ * encoding is sound instead. An RSA private key is a sequence of INTEGERs, where
+ * a leading zero is the sign octet and is stripped correctly, and 150 generated
+ * keys all parsed and were all accepted by `new Server()`, at 38 ms each. So
+ * there is no retry loop here to leave uncovered: the fixture is a host key to
+ * authenticate against, and nothing under test depends on its type.
  */
-function parseableHostKey() {
-  for (let attempt = 0; attempt < 32; attempt += 1) {
-    const { private: privateKey } = utils.generateKeyPairSync('ed25519');
-    const parsed = utils.parseKey(privateKey);
-    if (!(parsed instanceof Error)) return privateKey;
-    // Only the known keygen bug is retried; anything else is a real failure.
-    if (!/Malformed OpenSSH private key/.test(parsed.message)) {
-      throw new Error(`ssh2 refused a generated ed25519 host key: ${parsed.message}`);
-    }
-  }
-  throw new Error('ssh2 produced 32 malformed ed25519 host keys in a row');
+function hostKey() {
+  return utils.generateKeyPairSync('rsa', { bits: 2048 }).private;
 }
 
-const server = new Server({ hostKeys: [parseableHostKey()] }, (client) => {
+const server = new Server({ hostKeys: [hostKey()] }, (client) => {
   // A rejected login makes the client socket reset; that is expected here.
   client.on('error', () => {});
 
