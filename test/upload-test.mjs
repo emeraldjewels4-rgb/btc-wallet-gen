@@ -14,6 +14,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ssh2 from 'ssh2';
 import { runDir } from './run-dir.mjs';
+import { annotateFailure } from './annotate.mjs';
 
 const { Server, utils } = ssh2;
 const { OPEN_MODE, STATUS_CODE } = utils.sftp;
@@ -181,6 +182,7 @@ function check(label, condition, detail = '') {
     return;
   }
   failures += 1;
+  annotateFailure(label, detail);
   console.log(`  FAIL  ${label}${detail ? ` -> ${detail}` : ''}`);
 }
 
