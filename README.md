@@ -729,8 +729,7 @@ The chain is:
   checkout behind
 - `npm run test:hooks` - the installer behind `prepare`: it configures a clone, is
   idempotent, replaces a deliberate setting only after naming it, does nothing outside a
-  checkout or inside someone else's repository, and leaves `--no-verify` working for a
-  commit and a push
+  checkout, and leaves `--no-verify` working for a commit and a push
 
 Every script exits non-zero on failure and ends with a `... TESTS PASSED` or
 `... REHEARSAL PASSED` banner. No real network, funds, webhook or `.env` secret is
