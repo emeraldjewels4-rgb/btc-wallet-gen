@@ -744,6 +744,23 @@ fixed by updating the package or pinning a patched release under `overrides`
 cannot be fixed means changing this gate deliberately in review rather than
 silencing it quietly.
 
+## Before a commit
+
+`hooks/pre-commit` runs the scanner over exactly what is staged, so a commit that
+carries a seed phrase, a private key or a real `.env` file never gets created:
+
+```sh
+chmod +x hooks/pre-commit
+git config core.hooksPath hooks
+```
+
+CI runs the same scanner over every tracked file, so `git commit --no-verify`
+does not get a key past the branch. The templates stay usable: a path ending in
+`.example` is never treated as a real environment file, `.env.example`'s
+all-zero key and `XXX/YYY/ZZZ` webhook are recognised placeholders, and a phrase
+is exempt only if it is one of the published BIP-39 spec vectors or Hardhat's
+documented dev mnemonic, matched by hash rather than by text.
+
 ## Verifying before a push
 
 `hooks/pre-push` runs `npm run verify:tree -- --strict`, so a push cannot leave

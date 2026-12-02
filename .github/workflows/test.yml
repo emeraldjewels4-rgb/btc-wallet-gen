@@ -52,6 +52,13 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Runs before the suites so a committed key is reported in seconds. The
+      # pre-commit hook runs the same scanner on staged files, but a hook can be
+      # bypassed and is not installed in every clone, so this is the check that
+      # actually gates the branch.
+      - name: Scan for key material and real .env files
+        run: npm run scan:secrets
+
       - name: Run tests
         run: npm test
 
