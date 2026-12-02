@@ -42,5 +42,3 @@ cache/
 /pr-body.md
 /pr-body-umask.md
 
-# Cloned reference repositories (read-only, not part of this project).
-/fiatlord/
