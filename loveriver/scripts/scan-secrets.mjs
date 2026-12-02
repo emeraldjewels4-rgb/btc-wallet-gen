@@ -101,6 +101,15 @@ const PUBLIC_TEST_PHRASES = new Set([
   'test test test test test test test test test test test junk',
 ]);
 
+// Well-known public 32-byte constants that are not keys: the standard ERC-20
+// Transfer topic0 and the LOVER contract's event signatures. They are published
+// event signatures, so they must not trip the 64-hex rule.
+const PUBLIC_HEX_CONSTANTS = new Set([
+  '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef',
+  '0xe2403640ba68fed3a2f88b7557551d1993f84b99bb10ff833f0cf8db0c5e0486',
+  '0x721095e2ec15219dd833a9c2e53432eb3d20a40ccba7a7ed3ffcb2c19b0fcf5b',
+]);
+
 // Function words that are deliberately absent from the BIP-39 English list.
 const NOT_IN_BIP39 = new Set(
   // Checked against the official 2048-word English list: none of these is a
@@ -117,7 +126,7 @@ const contentRules = [
     /0x[0-9a-fA-F]{64}\b/g,
     // An all-zero value is a placeholder - it is not a usable key - and the
     // repo's own .env.example templates use one. Everything else is reported.
-    (match) => (match === `0x${'0'.repeat(64)}` ? undefined : `0x${match.slice(2, 6)}…${match.slice(-4)}`),
+    (match) => (match === `0x${'0'.repeat(64)}` || PUBLIC_HEX_CONSTANTS.has(match.toLowerCase()) ? undefined : `0x${match.slice(2, 6)}…${match.slice(-4)}`),
     (shown) => `plaintext private key ${shown}`,
   ],
   [/"ciphertext"\s*:\s*"/g, () => 'ciphertext field', () => 'keystore JSON'],
