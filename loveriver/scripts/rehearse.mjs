@@ -6,7 +6,7 @@
 //
 // The audit runs twice: once with a multicall3 contract at the canonical
 // address, which is the path BSC itself takes, and once without it, which is the
-// fallback a private node or a dev chain gets. A bare ganache only has the
+// fallback a private node or a dev chain gets. A bare local chain only has the
 // second, and covering just that would rehearse the branch the real run never
 // uses.
 //
@@ -15,24 +15,12 @@
 // put back afterwards. --keep leaves the wallet dir and the deployment record
 // alone so a failure can be inspected.
 import { spawn } from 'node:child_process';
-import { EventEmitter } from 'node:events';
 import solc from 'solc';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-
-// Ganache adds a close listener per request and its fallback WebSocket build
-// warns loudly on start; neither means anything for a short dev run.
-EventEmitter.defaultMaxListeners = 64;
-const { warn } = console;
-console.warn = (...args) => {
-  const first = String(args[0] ?? '');
-  if (first.includes('µWS') || first.includes('Falling back to a NodeJS implementation')) return;
-  warn(...args);
-};
-const { default: ganache } = await import('ganache');
-console.warn = warn;
+import { chainAccount, startChain } from '../../test/local-chain.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const keep = process.argv.includes('--keep');
@@ -96,6 +84,17 @@ function freePort() {
   });
 }
 
+async function rpc(url, method, params = []) {
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+  });
+  const body = await response.json();
+  if (body.error) throw new Error(`${method}: ${body.error.message}`);
+  return body.result;
+}
+
 // Asynchronous on purpose: the chain runs inside this process, so a blocking
 // spawn would starve it and every RPC call in the child would time out.
 function step(title, args, env) {
@@ -115,13 +114,13 @@ const saved = {
   deployment: existsSync(deploymentFile) ? readFileSync(deploymentFile, 'utf8') : undefined,
   deploymentsDir: existsSync(deploymentsDir),
 };
-let server;
+let chain;
 let failed = false;
 
 function cleanup() {
-  if (server) {
+  if (chain) {
     try {
-      server.close();
+      chain.stop();
     } catch {
       // already stopped
     }
@@ -151,34 +150,30 @@ try {
   mkdirSync(walletDir, { recursive: true });
 
   const port = await freePort();
-  server = ganache.server({
-    chain: { chainId: 97, hardfork: 'shanghai' },
-    wallet: { totalAccounts: 10 },
-    miner: { blockGasLimit: 30_000_000 },
-    logging: { quiet: true },
-  });
-  await server.listen(port, '127.0.0.1');
+  const { url, stop } = await startChain({ port, network: 'bscTestnet', chainId: 97, label: 'rehearsal chain' });
+  chain = { stop, url };
 
   // A chain-local account as treasury: funded on start, no faucet, no real key.
-  const [[treasury, account]] = Object.entries(server.provider.getInitialAccounts());
+  const treasuryAcct = chainAccount(0);
+  const treasury = treasuryAcct.address;
   const env = {
     ...process.env,
-    BSC_RPC_URL: `http://127.0.0.1:${port}`,
-    TREASURY_PRIVATE_KEY: account.secretKey,
+    BSC_RPC_URL: url,
+    TREASURY_PRIVATE_KEY: treasuryAcct.key,
   };
   // Deploy prefers this one, and it would point outside the rehearsal chain.
   delete env.DEPLOYER_PRIVATE_KEY;
 
-  console.log(`rehearsal  local chain on 127.0.0.1:${port} (chain id 97, ganache)`);
-  console.log(`treasury   ${treasury} (throwaway, ${account.balance} wei)`);
+  console.log(`rehearsal  local chain on 127.0.0.1:${port} (chain id 97, hardhat)`);
+  console.log(`treasury   ${treasury} (throwaway, 1000000000000000000000 wei)`);
   console.log(`wallets    ${walletArg} (throwaway)`);
   console.log(`restores   ${shown(deploymentFile)} afterwards, so a real deployment record is untouched`);
 
   // BSC has multicall3; a bare local chain does not. Install it first so the
   // audit takes the same route it will take on the real run.
   const runtime = multicall3Runtime();
-  await server.provider.request({ method: 'evm_setAccountCode', params: [MULTICALL3, runtime] });
-  const installed = await server.provider.request({ method: 'eth_getCode', params: [MULTICALL3, 'latest'] });
+  await rpc(url, 'hardhat_setCode', [MULTICALL3, runtime]);
+  const installed = await rpc(url, 'eth_getCode', [MULTICALL3, 'latest']);
   if (!installed || installed === '0x') throw new Error('could not install the multicall3 stub');
   console.log(`multicall3 ${MULTICALL3} (stub, ${(runtime.length / 2 - 1)} bytes)`);
 
@@ -216,7 +211,7 @@ try {
   ], env);
 
   // Then take it away and prove the fallback still confirms the same result.
-  await server.provider.request({ method: 'evm_setAccountCode', params: [MULTICALL3, '0x'] });
+  await rpc(url, 'hardhat_setCode', [MULTICALL3, '0x']);
   await step('audit again, without multicall3 (the fallback)', [
     'scripts/audit.mjs',
     '--chain',

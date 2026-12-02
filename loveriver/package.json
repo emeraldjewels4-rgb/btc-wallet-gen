@@ -23,7 +23,6 @@
     "viem": "^2.57.17"
   },
   "devDependencies": {
-    "ganache": "^7.9.2",
     "hardhat": "^3.23.0",
     "solc": "0.8.28"
   }

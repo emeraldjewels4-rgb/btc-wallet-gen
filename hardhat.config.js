@@ -31,5 +31,6 @@ export default defineConfig({
   networks: {
     sepolia: simulated(11155111),
     local: simulated(31337),
+    bscTestnet: simulated(97),
   },
 });
