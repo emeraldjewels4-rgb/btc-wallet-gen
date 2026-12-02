@@ -88,6 +88,28 @@ check(
 check('an annotating run still exits 0', escaped.code === 0, `exit ${escaped.code}`);
 check('nothing is written to stderr', escaped.err === '', JSON.stringify(escaped.err));
 
+console.log('\n== every reserved character is escaped in both fields ==');
+const reserved = await run(call('50%: scan\r\nkeys, wrong', 'carriage\rreturn 50%'), {
+  inActions: true,
+});
+check(
+  'a percent, CR, LF, colon and comma in the title are all escaped',
+  reserved.out.trim() ===
+    '::error title=50%25%3A scan%0D%0Akeys%2C wrong::carriage%0Dreturn 50%25',
+  JSON.stringify(reserved.out),
+);
+check(
+  'a carriage return in the detail is escaped',
+  reserved.out.includes('::carriage%0Dreturn 50%25'),
+  JSON.stringify(reserved.out),
+);
+const oneLine = reserved.out.trim();
+check(
+  'the annotation is one line, with every percent signed as an escape',
+  oneLine.split('\n').length === 1 && !oneLine.includes('\r') && !/%(?![0-9A-F]{2})/.test(oneLine),
+  JSON.stringify(reserved.out),
+);
+
 console.log('\n== the check name stands in for a missing detail ==');
 const fallback = await run(call('only a name'), { inActions: true });
 check(
