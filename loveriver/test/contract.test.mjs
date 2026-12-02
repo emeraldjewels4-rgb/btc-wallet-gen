@@ -1,9 +1,8 @@
 #!/usr/bin/env node
 // On-chain tests for the LoverRiver contract: mint, transfer, batchTransfer
 // atomicity, and zero-address / length-mismatch rejection. Runs against a
-// throwaway ganache chain in this process, so no faucet, funded key or network
-// is needed. Exits 0 on pass, 1 on the first failure.
-import { EventEmitter } from 'node:events';
+// throwaway Hardhat node (started as a child process via test/local-chain.mjs),
+// so no faucet, funded key or network is needed. Exits 0 on pass, 1 on failure.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -11,12 +10,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createPublicClient, createWalletClient, defineChain, http, isAddress } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
-
-EventEmitter.defaultMaxListeners = 64;
-const { warn } = console;
-console.warn = () => {};
-const { default: ganache } = await import('ganache');
-console.warn = warn;
+import { chainAccount, startChain } from './local-chain.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const artifactPath = join(root, 'build', 'LoverRiver.json');
@@ -47,7 +41,7 @@ async function expectRevert(label, fn) {
   }
 }
 
-// Spin up a local chain.
+// Start a Hardhat node on a free port.
 const port = await new Promise((done) => {
   const probe = createServer();
   probe.listen(0, '127.0.0.1', () => {
@@ -55,29 +49,24 @@ const port = await new Promise((done) => {
     probe.close(() => done(port));
   });
 });
-const server = ganache.server({
-  chain: { chainId: 97, hardfork: 'shanghai' },
-  wallet: { totalAccounts: 4 },
-  miner: { blockGasLimit: 30_000_000 },
-  logging: { quiet: true },
-});
-await server.listen(port, '127.0.0.1');
+const { url, stop } = await startChain({ port, network: 'local', chainId: 31337, label: 'contract test chain' });
 
 const chain = defineChain({
-  id: 97,
+  id: 31337,
   name: 'local',
-  nativeCurrency: { name: 'tBNB', symbol: 'tBNB', decimals: 18 },
-  rpcUrls: { default: { http: [`http://127.0.0.1:${port}`] } },
+  nativeCurrency: { name: 'ETH', symbol: 'ETH', decimals: 18 },
+  rpcUrls: { default: { http: [url] } },
 });
-const accounts = Object.entries(server.provider.getInitialAccounts());
-const [treasuryEntry, aliceEntry, bobEntry, carolEntry] = accounts;
-const treasury = treasuryEntry[0];
-const treasuryKey = treasuryEntry[1].secretKey;
-const alice = aliceEntry[0];
-const bob = bobEntry[0];
-const carol = carolEntry[0];
-const signer = privateKeyToAccount(treasuryKey);
-const transport = http(`http://127.0.0.1:${port}`);
+const treasuryAcct = chainAccount(0);
+const aliceAcct = chainAccount(1);
+const bobAcct = chainAccount(2);
+const carolAcct = chainAccount(3);
+const treasury = treasuryAcct.address;
+const alice = aliceAcct.address;
+const bob = bobAcct.address;
+const carol = carolAcct.address;
+const signer = privateKeyToAccount(treasuryAcct.key);
+const transport = http(url);
 const publicClient = createPublicClient({ chain, transport });
 const walletClient = createWalletClient({ account: signer, chain, transport });
 
@@ -92,6 +81,7 @@ const deployReceipt = await publicClient.waitForTransactionReceipt({ hash: deplo
 const token = deployReceipt.contractAddress;
 if (!token || !isAddress(token)) {
   console.error('deploy failed');
+  await stop();
   process.exit(1);
 }
 
@@ -156,7 +146,7 @@ await expectRevert('batchTransfer length mismatch reverts', async () => walletCl
   args: [[bob, carol], [bAmount]],
 }));
 
-server.close();
+await stop();
 
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);
