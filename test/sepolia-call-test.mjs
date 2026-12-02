@@ -12,16 +12,17 @@
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createPublicClient, defineChain, formatEther, getAddress, http, keccak256 } from 'viem';
 import { startFakeSlack } from './fake-slack.mjs';
 import { chainAccount, startChain } from './local-chain.mjs';
+import { runDir } from './run-dir.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CHAIN_ID = 11155111;
-const AUDIT = join(tmpdir(), 'sepolia-call-test-audit.jsonl');
+const DIR = runDir('sepolia-call-test');
+const AUDIT = join(DIR, 'audit.jsonl');
 // The spend anchor beside the log: reset it whenever the log is reset, or the
 // next run is refused for contradicting a ledger this test cleared on purpose.
 const ANCHOR = `${AUDIT}.state.json`;
@@ -31,7 +32,7 @@ const DATA_BYTES = 36;
 // an argument makes some hosts refuse the process outright (spawn EPERM), which
 // would fail the suite for a reason that has nothing to do with the size limit
 // being tested.
-const OVERSIZED = join(tmpdir(), 'sepolia-call-test-oversized.hex');
+const OVERSIZED = join(DIR, 'oversized.hex');
 
 let failures = 0;
 const outputs = [];
@@ -148,7 +149,7 @@ try {
   check('error asks for one payload source', /either --data or --data-file/.test(run.out), run.out.trim());
 
   run = await runCall(
-    ['--to', target, '--data-file', join(tmpdir(), 'sepolia-call-test-absent.hex'), '--rpc', RPC, '--audit', AUDIT],
+    ['--to', target, '--data-file', join(DIR, 'absent.hex'), '--rpc', RPC, '--audit', AUDIT],
     key,
   );
   check('missing --data-file rejected (exit 1)', run.code === 1, `exit ${run.code}`);

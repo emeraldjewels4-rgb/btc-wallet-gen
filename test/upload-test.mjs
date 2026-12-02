@@ -10,16 +10,16 @@
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ssh2 from 'ssh2';
+import { runDir } from './run-dir.mjs';
 
 const { Server, utils } = ssh2;
 const { OPEN_MODE, STATUS_CODE } = utils.sftp;
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const WORK = join(tmpdir(), 'upload-test-work');
+const WORK = runDir('upload-test');
 const ENV_FILE = join(WORK, '.env.upload');
 const PAGE = join(WORK, 'site', 'index.html');
 const USER = 'web9999';

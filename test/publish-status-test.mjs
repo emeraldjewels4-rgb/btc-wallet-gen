@@ -12,12 +12,13 @@
 
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runDir } from './run-dir.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const WORK = join(tmpdir(), 'publish-status-test-work');
+// Removed and recreated per scenario below, inside a directory only this run owns.
+const WORK = runDir('publish-status-test');
 const PAGE = join(WORK, 'site', 'index.html');
 const AUDIT = join(WORK, 'refill-audit.jsonl');
 const WALLETS = join(WORK, 'wallets.txt');

@@ -10,16 +10,18 @@
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runDir } from './run-dir.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const AUDIT = join(tmpdir(), 'status-page-test-audit.jsonl');
-const OUT = join(tmpdir(), 'status-page-test-site', 'index.html');
-const REFUSED_OUT = join(tmpdir(), 'status-page-test-site', 'refused.html');
-const NO_PAGE_OUT = join(tmpdir(), 'status-page-test-site', 'never.html');
-const PORT = 8549;
+// A private directory per run, so the page and the log beside it are never shared
+// with another run or with a file someone else left in the temp directory.
+const DIR = runDir('status-page-test');
+const AUDIT = join(DIR, 'audit.jsonl');
+const OUT = join(DIR, 'site', 'index.html');
+const REFUSED_OUT = join(DIR, 'site', 'refused.html');
+const NO_PAGE_OUT = join(DIR, 'site', 'never.html');
 
 // BIP-173 test vector: a valid mainnet P2WPKH address.
 const BTC_ADDRESS = 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4';
@@ -91,18 +93,21 @@ function runStatus(args, envExtra = {}) {
   });
 }
 
+// The fake API takes a free port from the OS, like the other suites: a fixed one
+// would collide with a second run of this suite on the same host.
+await new Promise((resolve) => api.listen(0, '127.0.0.1', resolve));
+const API = `http://127.0.0.1:${api.address().port}`;
+
 const wallets = [
   '--evm',
   `1:${EVM_ADDRESS}`,
   '--btc',
   `mainnet:${BTC_ADDRESS}`,
   '--evm-rpc',
-  `http://127.0.0.1:${PORT}`,
+  API,
   '--btc-api',
-  `http://127.0.0.1:${PORT}`,
+  API,
 ];
-
-await new Promise((resolve) => api.listen(PORT, '127.0.0.1', resolve));
 
 try {
   rmSync(OUT, { force: true });
@@ -269,7 +274,7 @@ try {
   check('fails when a balance cannot be read', deadRpc.code === 2, `exit ${deadRpc.code}`);
   check('writes nothing when a balance fails', !existsSync(NO_PAGE_OUT));
 
-  const emptyAudit = await runStatus(['--audit', join(tmpdir(), 'status-page-test-missing.jsonl'), '--out', OUT]);
+  const emptyAudit = await runStatus(['--audit', join(DIR, 'missing.jsonl'), '--out', OUT]);
   check('renders with no audit log', emptyAudit.code === 0, emptyAudit.out.trim().split('\n').pop());
   check('says no refills were recorded', readFileSync(OUT, 'utf8').includes('No refills recorded yet'));
 } finally {
