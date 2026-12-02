@@ -1,0 +1,31 @@
+version: 2
+
+updates:
+  # The packages and the lockfile that `npm ci` installs on CI. Minor and patch
+  # bumps arrive as one grouped pull request so a routine week is one review;
+  # majors stay separate because they need the suite run against them.
+  - package-ecosystem: npm
+    directory: "/"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      npm-minor-patch:
+        applies-to: version-updates
+        update-types:
+          - minor
+          - patch
+
+  # The actions pinned by commit SHA in .github/workflows/test.yml. Dependabot
+  # rewrites the SHA and the trailing `# vN` comment together, which is the only
+  # way a pinned workflow stays current without someone watching release tags.
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      actions:
+        applies-to: version-updates
+        patterns:
+          - "*"

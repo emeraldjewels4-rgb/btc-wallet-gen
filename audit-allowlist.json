@@ -1,0 +1,12 @@
+{
+  "$comment": [
+    "High and critical advisories in production dependencies that are known and accepted.",
+    "audit-prod.mjs fails the build when one of these is not listed, when an entry's",
+    "reviewBy date has passed, or when an entry no longer matches a reported advisory.",
+    "Every entry needs id (the GHSA id from npm audit), package, reason and reviewBy.",
+    "The list is empty on purpose: viem's pinned ws is overridden to a patched release",
+    "and abitype's optional zod peer is handled by the overrides in package.json, so",
+    "no production advisory is currently accepted."
+  ],
+  "advisories": []
+}

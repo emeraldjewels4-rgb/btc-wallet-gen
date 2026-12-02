@@ -1,0 +1,34 @@
+#!/bin/sh
+# Refuse to commit key material.
+#
+# Enabled once per clone with:  git config core.hooksPath hooks
+# Bypass a single commit with:  git commit --no-verify
+#
+# Scans exactly what is staged, so an unstaged key or a dirty working tree
+# cannot hide the problem, and a clean commit is not slowed down by files this
+# wouldn't ship anyway. CI runs the same scanner over the whole tree afterwards,
+# so a bypassed hook still cannot land a key.
+set -u
+
+root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+cd "$root" || exit 0
+
+# Dependencies are needed for the BIP-39 checksum and the WIF decode. Without
+# them the scan cannot decide, and skipping it silently would be worse than a
+# clear message.
+if [ ! -d node_modules/bip39 ] || [ ! -d node_modules/wif ]; then
+  printf '%s\n' "[pre-commit] node_modules is missing; run npm ci, then commit again" >&2
+  exit 1
+fi
+
+npm run --silent scan:secrets -- --staged
+status=$?
+
+if [ "$status" -eq 0 ]; then
+  exit 0
+fi
+
+printf '%s\n' "[pre-commit] secret scan failed (exit $status); commit aborted" >&2
+printf '%s\n' "[pre-commit] remove the value from the staged file and rotate it" >&2
+printf '%s\n' "[pre-commit] bypass once with: git commit --no-verify" >&2
+exit 1

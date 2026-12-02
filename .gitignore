@@ -1,5 +1,11 @@
 # Treasury key and local state - never commit these.
 .env
+# Any env file git could add, while the tracked templates stay tracked.
+.env.local
+.env.*.local
+.env.*
+!.env.example
+!.env.upload.example
 refill-audit.jsonl
 sepolia-call-audit.jsonl
 *.jsonl.lock
