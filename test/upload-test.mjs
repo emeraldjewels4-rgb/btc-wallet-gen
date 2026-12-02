@@ -33,7 +33,36 @@ const remote = new Map();
 const opened = [];
 let writeOps = 0;
 
-const server = new Server({ hostKeys: [utils.generateKeyPairSync('ed25519').private] }, (client) => {
+/**
+ * ssh2 1.17.0 sometimes generates an ed25519 key its own parser rejects.
+ *
+ * `parseDERs()` in node_modules/ssh2/lib/keygen.js reads the public key from the
+ * DER BIT STRING and then strips *every* leading zero byte, where only the
+ * unused-bits octet should go. An ed25519 public key is 32 uniform random bytes,
+ * so about one draw in 256 starts with 0x00, comes out 31 bytes long, and is
+ * written into the OpenSSH private key that way.
+ *
+ * The rejection happens when a host key is parsed, not when it is generated:
+ * `utils.parseKey()` accepts the short key, `new Server()` refuses it with
+ * "Cannot parse privateKey: Malformed OpenSSH private key". That is what
+ * crashed this suite before a single check ran, on a key that is nothing to do
+ * with anything under test here, so draw again until one parses rather than
+ * fail the run on an unlucky key. 32 attempts miss only once in 256^32.
+ */
+function parseableHostKey() {
+  for (let attempt = 0; attempt < 32; attempt += 1) {
+    const { private: privateKey } = utils.generateKeyPairSync('ed25519');
+    try {
+      new Server({ hostKeys: [privateKey] });
+      return privateKey;
+    } catch (error) {
+      if (!/Malformed OpenSSH private key/.test(error.message)) throw error;
+    }
+  }
+  throw new Error('ssh2 produced 32 malformed ed25519 host keys in a row');
+}
+
+const server = new Server({ hostKeys: [parseableHostKey()] }, (client) => {
   // A rejected login makes the client socket reset; that is expected here.
   client.on('error', () => {});
 
