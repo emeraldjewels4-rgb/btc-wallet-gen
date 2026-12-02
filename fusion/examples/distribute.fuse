@@ -1,0 +1,33 @@
+// fusion/examples/distribute.fuse
+// LOVER reward distribution expressed in Fusion.
+
+contract LoverRiver {
+    let treasury: address = msg.sender
+    const CAP: uint256 = 69_999_999_991 * 1e18
+    mapping(address => uint256) balances
+    let totalMinted: uint256 = 0
+
+    event RewardPaid(recipient: address, amount: uint256)
+
+    fn _checkCap(amount: uint256) {
+        require(totalMinted + amount <= CAP, "cap exceeded")
+    }
+
+    async fn batchPayReward(recipients: address[], amounts: uint256[]) -> uint256 {
+        require(recipients.length == amounts.length, "length mismatch")
+        require(recipients.length <= 500, "too many recipients")
+        let total: uint256 = sum(amounts)
+        _checkCap(total)
+        for i, r in enumerate(recipients) {
+            require(r != address(0), "zero address")
+            balances[r] += amounts[i]
+            emit RewardPaid(r, amounts[i])
+        }
+        totalMinted += total
+        return total
+    }
+
+    fn report(paid: uint256, total: uint256) -> string {
+        return `paid ${paid}/${total} recipients`
+    }
+}
