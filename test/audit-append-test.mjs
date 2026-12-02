@@ -14,6 +14,7 @@ import { hostname, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { appendAuditLine } from '../run-lock.mjs';
+import { annotateFailure } from './annotate.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -24,6 +25,7 @@ function check(label, condition, detail = '') {
     return;
   }
   failures += 1;
+  annotateFailure(label, detail);
   console.log(`  FAIL  ${label}${detail ? ` -> ${detail}` : ''}`);
 }
 

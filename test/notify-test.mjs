@@ -9,6 +9,7 @@
 import { createServer } from 'node:http';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createSlackNotifier } from '../notify.mjs';
+import { annotateFailure } from './annotate.mjs';
 
 let failures = 0;
 function check(label, condition, detail = '') {
@@ -17,6 +18,7 @@ function check(label, condition, detail = '') {
     return;
   }
   failures += 1;
+  annotateFailure(label, detail);
   console.log(`  FAIL  ${label}${detail ? ` -> ${detail}` : ''}`);
 }
 

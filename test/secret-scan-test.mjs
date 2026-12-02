@@ -20,6 +20,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { generateMnemonic } from 'bip39';
 import { encode as encodeWif } from 'wif';
+import { annotateFailure } from './annotate.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SCANNER = join(ROOT, 'secret-scan.mjs');
@@ -33,6 +34,7 @@ function check(name, ok, detail = '') {
     passed += 1;
   } else {
     console.log(`  FAIL  ${name}${detail ? ` -> ${detail}` : ''}`);
+    annotateFailure(name, detail);
     if (detail) failures.push(`${name}: ${detail}`);
     else failures.push(name);
   }

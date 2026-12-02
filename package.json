@@ -10,7 +10,7 @@
   },
   "scripts": {
     "prepare": "node install-hooks.mjs",
-    "test": "npm run test:notify && npm run test:lock && npm run test:audit && npm run test:secrets && npm run test:hooks && npm run test:anchor && npm run test:watchdog && npm run test:summary && npm run test:weekly && npm run test:monthly && npm run test:wallet && npm run test:sepolia-call && npm run test:status && npm run test:upload && npm run test:publish && npm run rehearse && npm run rehearse:btc",
+    "test": "npm run test:annotate && npm run test:notify && npm run test:lock && npm run test:audit && npm run test:secrets && npm run test:hooks && npm run test:anchor && npm run test:watchdog && npm run test:summary && npm run test:weekly && npm run test:monthly && npm run test:wallet && npm run test:sepolia-call && npm run test:status && npm run test:upload && npm run test:publish && npm run rehearse && npm run rehearse:btc",
     "generate": "node wallet.mjs",
     "refill": "node refill.mjs",
     "refill:btc": "node btc-refill.mjs",
@@ -20,6 +20,7 @@
     "summary": "node treasury-summary.mjs",
     "weekly": "node treasury-weekly.mjs",
     "monthly": "node treasury-monthly.mjs",
+    "test:annotate": "node test/annotate-test.mjs",
     "test:notify": "node test/notify-test.mjs",
     "test:lock": "node test/lock-test.mjs",
     "test:audit": "node test/audit-append-test.mjs",
