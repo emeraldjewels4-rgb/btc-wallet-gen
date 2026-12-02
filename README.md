@@ -718,9 +718,10 @@ The chain is:
 - `npm run rehearse` - EVM refill on a local Hardhat chain with fake funds
 - `npm run rehearse:btc` - PSBT signing, independent signature check and refusals on a regtest-style network
 - `npm run scan:secrets` - refuse to ship key material: a BIP-39 seed phrase, a WIF or
-  extended private key, an EVM private key, a PEM private key block, a live Slack
-  token or webhook, and a real `.env` file. The BIP-39 spec vectors, Hardhat's dev
-  mnemonic, `*.example` templates and placeholder values are exempt
+  extended private key, and a tracked real `.env` file. The BIP-39 spec vectors,
+  Hardhat's dev mnemonic and `*.example` templates are exempt. Provider-recognised
+  shapes - PEM blocks, Slack tokens and webhooks, `0x` 32-byte keys - are left to
+  GitHub's secret scanning and push protection
 - `npm run verify:tree` - clone HEAD into a temp directory, `npm ci` from the committed
   lockfile and run the whole suite there, so ignored files and uncommitted edits cannot
   influence the result; `--strict` refuses to run on a dirty tree and `--keep` leaves the
@@ -760,10 +761,15 @@ git config core.hooksPath hooks
 
 CI runs the same scanner over every tracked file, so `git commit --no-verify`
 does not get a key past the branch. The templates stay usable: a path ending in
-`.example` is never treated as a real environment file, `.env.example`'s
-all-zero key and `XXX/YYY/ZZZ` webhook are recognised placeholders, and a phrase
-is exempt only if it is one of the published BIP-39 spec vectors or Hardhat's
-documented dev mnemonic, matched by hash rather than by text.
+`.example` is never treated as a real environment file, though it is scanned like
+anything else, so a real key pasted into one is still caught. A phrase is exempt
+only if it is one of the published BIP-39 spec vectors or Hardhat's documented
+dev mnemonic, matched by hash rather than by text.
+
+The scanner deliberately stops at the wallet material nothing else recognises.
+PEM private keys, Slack tokens and webhooks, and `0x` 32-byte hex keys are left
+to GitHub's secret scanning and push protection, which block the push itself and
+can check a match against the provider, rather than the next CI run.
 
 ## Verifying before a push
 

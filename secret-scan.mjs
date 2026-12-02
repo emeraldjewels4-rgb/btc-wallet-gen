@@ -3,15 +3,17 @@
  * Refuse to ship key material.
  *
  * Scans tracked file contents for things that must never reach a commit: a
- * BIP-39 seed phrase, a WIF or extended private key, an EVM private key, a PEM
- * private key block, or a live Slack token or webhook URL. It also fails when a
- * real `.env` file is tracked, because a committed `.env` is the same leak by a
- * shorter route.
+ * BIP-39 seed phrase, a WIF or extended private key, or a real `.env` file.
+ *
+ * It stops there on purpose. Shapes a provider recognises - PEM blocks, Slack
+ * tokens and webhooks, `0x` 32-byte hex keys - are left to GitHub's secret
+ * scanning and push protection, which also block the push itself and can check a
+ * match against the provider. Only the wallet material nothing else recognises
+ * is worth a scanner of our own.
  *
  * Templates stay usable: any path ending in `.example` is never treated as a
- * real environment file, and values that are obviously placeholders (all zeros,
- * `XXX`, `YOUR_KEY`, `<...>`) are not reported. `.env.example` is scanned like
- * anything else, so a real key pasted into the template is still caught.
+ * real environment file. `.env.example` is scanned like anything else, so a real
+ * key pasted into the template is still caught.
  *
  * Usage:
  *   npm run scan:secrets              # tracked files, as the index would commit them
@@ -104,25 +106,7 @@ function isText(buffer, path) {
   return !head.includes(0);
 }
 
-// A value that cannot be a real secret. Kept narrow on purpose: it should not
-// give a placeholder-looking real key a pass, so only shapes a real key can
-// never take are listed.
-function isPlaceholder(value) {
-  const trimmed = value.trim().replace(/^['"]|['"]$/g, '');
-  if (trimmed.length === 0) return true;
-  if (/^0x0{64}$/i.test(trimmed)) return true; // the .env.example template value
-  if (/^(x{3,}|y{3,}|z{3,}|a{3,}|b{3,}|c{3,})$/i.test(trimmed)) return true;
-  if (/^(your[_-]?key|changeme|replace[_-]?me|placeholder|example|todo)$/i.test(trimmed)) return true;
-  if (/^<[^>]*>$/.test(trimmed)) return true;
-  return false;
-}
-
 const RULES = [
-  {
-    name: 'PEM private key block',
-    pattern: /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----/g,
-    detail: () => 'a private key block',
-  },
   {
     name: 'extended private key',
     // xprv/yprv/zprv (mainnet BIP-32), tprv/uprv/vprv (testnet).
@@ -141,35 +125,6 @@ const RULES = [
       }
     },
     detail: () => 'a WIF-encoded private key',
-  },
-  {
-    name: 'EVM private key',
-    // A 0x-prefixed 32-byte value, or an unprefixed one on a line that says what
-    // it is. Bare 64-hex is far too common (tx ids, hashes) to flag on its own.
-    pattern: /\b(0x[0-9a-fA-F]{64})\b/g,
-    validate: (match) => !isPlaceholder(match),
-    detail: () => 'a 32-byte hex private key',
-  },
-  {
-    name: 'EVM private key (assigned)',
-    pattern: /(?:private[_-]?key|priv[_-]?key|secret[_-]?key|signer)\s*[:=]\s*['"]?([0-9a-fA-F]{64})\b/gi,
-    validate: (match, value) => !isPlaceholder(value),
-    detail: () => 'a 32-byte hex private key next to a key name',
-  },
-  {
-    name: 'Slack token',
-    pattern: /\bxox[abprs]-[0-9A-Za-z-]{10,}\b/g,
-    detail: () => 'a Slack token',
-  },
-  {
-    name: 'Slack webhook URL',
-    pattern: /https:\/\/hooks\.slack\.com\/services\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+/g,
-    // The example file documents the shape with XXX/YYY/ZZZ, which cannot work.
-    validate: (match) => {
-      const parts = match.split('/services/')[1].split('/');
-      return parts.every((part) => part.length >= 6 && !/^(x+|y+|z+)$/i.test(part));
-    },
-    detail: () => 'a Slack webhook URL with a real token',
   },
 ];
 
@@ -263,5 +218,5 @@ for (const finding of findings) {
 console.error('');
 console.error('Remove the value from the file, then rotate it: it is already on a disk.');
 console.error('If this is a false positive, change the fixture so it cannot be mistaken');
-console.error('for a real key (all-zero or XXX placeholders are already excluded).');
+console.error('for a real key.');
 process.exit(1);
