@@ -779,15 +779,19 @@ documented dev mnemonic, matched by hash rather than by text.
 
 `hooks/pre-push` runs `npm run verify:tree -- --strict`, so a push cannot leave
 this machine from a dirty tree or from a commit that fails the suite. It is
-enabled by the same install step as the commit hook (`install-hooks.mjs`), and CI
-runs the same command as its own job, so a clone without the hooks is still held
-to it. Note the `--`: without it npm treats `--strict` as its own flag and the
-verifier runs without it.
+enabled by the same install step as the commit hook (`install-hooks.mjs`). Note
+the `--`: without it npm treats `--strict` as its own flag and the verifier runs
+without it.
 
 Bypass a single commit or push with `git commit --no-verify` / `git push
 --no-verify`. Expect several minutes for a push: the check clones the
 repository, installs from the committed lockfile and runs the full suite inside
 the clone.
+
+CI runs the same suite on every push and pull request, in a fresh checkout of
+the commit installed from the committed lockfile, so a clone without the hook is
+still held to it. What the hook adds is the refusal to check a tree that differs
+from the commit being sent, and the answer before the push rather than after it.
 
 ## Continuous integration
 
