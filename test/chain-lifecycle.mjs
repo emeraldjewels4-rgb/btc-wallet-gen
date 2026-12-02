@@ -20,6 +20,7 @@ import { spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chainAccount, startChain } from './local-chain.mjs';
+import { annotateFailure } from './annotate.mjs';
 
 const CHAIN_ID = 31337;
 // The `local` network answers 31337, so this id can never be reached and the
@@ -34,6 +35,7 @@ function check(label, condition, detail = '') {
     return;
   }
   failures += 1;
+  annotateFailure(label, detail);
   console.log(`  FAIL  ${label}${detail ? ` -> ${detail}` : ''}`);
 }
 
