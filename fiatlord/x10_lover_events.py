@@ -3,13 +3,17 @@
 BNB Smart Chain into the same MySQL database the fiatlord mirror uses.
 
 Usage:
-    python x10_lover_events.py                 # index from last saved block to latest
+    python x10_lover_events.py                 # index from saved state, or the LOVER deploy block, to latest
     python x10_lover_events.py --from-block N   # override the starting block
+    python x10_lover_events.py --from-block 0   # full backfill from genesis
     python x10_lover_events.py --dry-run        # fetch and decode, print, do not write
 
 Configuration (env or .env):
     LOVER_RPC_URL           BSC RPC endpoint (Tatum or any BSC RPC)
     LOVER_CONTRACT_ADDRESS  LOVER token contract
+    LOVER_DEPLOY_BLOCK      LOVER deployment block (overrides auto-detection)
+    LOVER_CHAIN_ID          chain id whose deployments/<id>.json to read (default 97)
+    LOVER_DEPLOYMENTS_DIR   directory containing deployments/<id>.json files
     X10_DB_*                MySQL credentials (same as x10_fuse push)
 
 Event topic0 hashes:
@@ -27,6 +31,46 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 STATE_FILE = HERE / "build" / "lover_events_state.json"
+
+
+def resolve_deploy_block():
+    """Best-effort lookup of the LOVER deployment block.
+
+    Priority: LOVER_DEPLOY_BLOCK env var, then a deployments/<chainId>.json file
+    produced by loveriver/scripts/deploy.mjs. Returns an int or None.
+    """
+    env_block = os.environ.get("LOVER_DEPLOY_BLOCK")
+    if env_block:
+        try:
+            return int(env_block)
+        except ValueError:
+            pass
+    chain_id = os.environ.get("LOVER_CHAIN_ID", "97")
+    candidate_dirs = []
+    if os.environ.get("LOVER_DEPLOYMENTS_DIR"):
+        candidate_dirs.append(Path(os.environ["LOVER_DEPLOYMENTS_DIR"]))
+    candidate_dirs.extend([
+        HERE / "deployments",
+        HERE.parent / "loveriver" / "deployments",
+        HERE.parent / "deployments",
+        Path.cwd() / "deployments",
+        Path.cwd() / "loveriver" / "deployments",
+    ])
+    chain_ids = [chain_id]
+    for fallback in ("97", "56"):
+        if fallback not in chain_ids:
+            chain_ids.append(fallback)
+    for directory in candidate_dirs:
+        for cid in chain_ids:
+            path = directory / f"{cid}.json"
+            if path.exists():
+                try:
+                    record = json.loads(path.read_text())
+                    if "blockNumber" in record:
+                        return int(record["blockNumber"])
+                except (json.JSONDecodeError, OSError, ValueError):
+                    continue
+    return None
 
 TOPICS = {
     "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef": "Transfer",
@@ -175,7 +219,7 @@ def insert_events(conn, events):
 def main():
     load_env()
     parser = argparse.ArgumentParser(description="Index LOVER token events into MySQL")
-    parser.add_argument("--from-block", type=int, default=None, help="starting block (overrides state)")
+    parser.add_argument("--from-block", type=int, default=None, help="starting block (overrides state; defaults to the LOVER deployment block, or LOVER_DEPLOY_BLOCK env; pass 0 for a full backfill)")
     parser.add_argument("--to-block", type=int, default=None, help="ending block (default: latest)")
     parser.add_argument("--chunk", type=int, default=5000, help="blocks per eth_getLogs request")
     parser.add_argument("--dry-run", action="store_true", help="fetch and decode only, no DB writes")
@@ -191,12 +235,16 @@ def main():
     if args.from_block is not None:
         from_block = args.from_block
     else:
-        from_block = state.get("last_indexed_block")
-        if from_block is None:
-            # start from contract deployment block if known, else 0
-            from_block = 0
+        last = state.get("last_indexed_block")
+        if last is not None:
+            from_block = last + 1
         else:
-            from_block = from_block + 1
+            deploy_block = resolve_deploy_block()
+            if deploy_block is None:
+                print("no deployment block found: set LOVER_DEPLOY_BLOCK, or pass --from-block (use --from-block 0 for a full backfill)", file=sys.stderr)
+                sys.exit(1)
+            from_block = deploy_block
+            print(f"no saved state; starting from LOVER deployment block {deploy_block}")
 
     if args.to_block is not None:
         to_block = args.to_block
