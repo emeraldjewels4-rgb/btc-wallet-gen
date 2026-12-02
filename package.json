@@ -29,6 +29,7 @@
     "test:monthly": "node test/monthly-test.mjs",
     "test:wallet": "node test/wallet-test.mjs",
     "test:sepolia-call": "node test/sepolia-call-test.mjs",
+    "test:chain": "node test/chain-lifecycle.mjs",
     "watchdog": "node watchdog.mjs",
     "status": "node status-page.mjs",
     "test:status": "node test/status-page-test.mjs",
