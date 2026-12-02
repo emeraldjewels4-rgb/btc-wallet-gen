@@ -37,6 +37,7 @@
     "test:upload": "node test/upload-test.mjs",
     "publish": "node publish-status.mjs",
     "test:publish": "node test/publish-status-test.mjs",
+    "audit:prod": "npm audit --omit=dev --audit-level=high",
     "verify:tree": "node verify-tree.mjs"
   },
   "dependencies": {
@@ -51,5 +52,11 @@
   },
   "devDependencies": {
     "hardhat": "^3.23.0"
+  },
+  "overrides": {
+    "ws": "^8.23.1",
+    "abitype": {
+      "zod": "^4.6.7"
+    }
   }
 }

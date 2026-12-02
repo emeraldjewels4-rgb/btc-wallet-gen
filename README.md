@@ -727,6 +727,23 @@ Every script exits non-zero on failure and ends with a `... TESTS PASSED` or
 used: the suites start loopback servers and use temporary state files, and read
 only their own fixtures rather than the live audit log.
 
+## Production dependency audit
+
+CI fails on high or critical advisories in the packages that ship with the CLI:
+
+```sh
+npm run audit:prod
+```
+
+That is npm's own gate over the committed lockfile - it needs no install and no
+code of ours. Development dependencies (hardhat and its tree) are out of scope:
+they never ship with the CLI, and gating on them would make the check noisy
+enough to be ignored. There is no allowlist and no bypass: a shipped advisory is
+fixed by updating the package or pinning a patched release under `overrides`
+(as `ws` and the optional `zod` peer are held today), and an advisory that truly
+cannot be fixed means changing this gate deliberately in review rather than
+silencing it quietly.
+
 ## Verifying before a push
 
 `hooks/pre-push` runs `npm run verify:tree -- --strict`, so a push cannot leave

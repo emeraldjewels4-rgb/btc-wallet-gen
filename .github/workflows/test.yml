@@ -11,16 +11,41 @@ concurrency:
   group: tests-${{ github.ref }}
   cancel-in-progress: true
 
+# Actions are pinned to commit SHAs, not tags: a tag can be moved to point at new
+# code, and this repository signs and broadcasts transactions that move real
+# funds. The trailing comment is the tag the SHA resolved from, and Dependabot
+# (.github/dependabot.yml) updates both together.
 jobs:
+  # Runs before the suites: it needs the lockfile and nothing else, so a
+  # production advisory is reported in seconds instead of behind an install and
+  # two minutes of tests.
+  audit:
+    name: audit production dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Set up Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '24'
+
+      # `npm audit --omit=dev` reads package-lock.json, so this deliberately
+      # skips `npm ci` and cannot be slowed down by an unrelated install failure.
+      - name: Fail on high or critical advisories in production dependencies
+        run: npm run audit:prod
+
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - name: Check out
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
       - name: Set up Node
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '24'
 
@@ -40,10 +65,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Check out
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
       - name: Set up Node
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '24'
 
