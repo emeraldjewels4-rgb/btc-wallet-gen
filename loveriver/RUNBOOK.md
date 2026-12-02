@@ -231,11 +231,17 @@ A full testnet run of all 10,004 wallets is optional — it costs ~0.013–0.026
 
 ## 4. Fund mainnet gas
 
-Recipients are paid through `batchTransfer`, up to 500 per transaction, so the 10,004 recipients take 21 transactions rather than 10,004 — roughly 256M gas in total, half what one transfer per wallet would cost.
+Recipients are paid through `batchPayReward` (mint-on-demand), up to 500 per transaction, so the 10,004 recipients take 21 transactions rather than 10,004.
 
-Per transaction, measured on a local chain at the real amounts: the deploy ~655,000 gas, a 5-recipient batch ~155,000 gas, and a full 500-recipient batch ~12.8M gas (~25,500 gas per recipient, because each recipient's storage write happens inside one shared transaction instead of behind its own 21,000 base cost and calldata). A 500-recipient batch sits well inside the block gas limit, which is why the batch size is capped there.
+Per transaction, re-measured on a local chain at the real amounts (1,000 LOVER per recipient, `batchPayReward`):
 
-So the distribution is ~256M gas: at BSC's ~0.05–0.1 gwei that is **~0.013–0.026 BNB**, and the deploy adds a rounding error on top. Send **0.15 BNB** to the treasury anyway, so a gas-price spike or a resumed rerun cannot run dry.
+- deploy: ~1,045,000 gas
+- 5-recipient batch: ~82,000 gas (~16,400 per recipient)
+- full 500-recipient batch: ~13,850,000 gas (~27,700 per recipient)
+
+Minting costs slightly more than a pure transfer (~13.85M vs ~12.95M for `batchTransfer`) because each recipient's balance is created rather than moved, but both sit well inside the ~30M block gas limit, which is why the batch size is capped at 500.
+
+Total for the real run: ~1.05M (deploy) + ~82k (5 admins) + 19 full batches of ~13.85M + one 499-recipient batch of ~13.82M ≈ **~278M gas**. At BSC's ~0.05–0.1 gwei that is **~0.014–0.028 BNB**, and the deploy adds a rounding error on top. Send **0.2 BNB** to the treasury anyway, so a gas-price spike or a resumed rerun cannot run dry.
 
 **Check:** `https://bscscan.com/address/TREASURY` shows the BNB balance before you deploy.
 
@@ -277,7 +283,7 @@ After each chunk of 500:
 
 Repeat until 10,004 recipients are paid, or drop `--limit` to run the remainder in one go — recipients are sent in batches of up to 500 per transaction, so a full run is a few dozen transactions rather than 10,004.
 
-The 500 cap is not arbitrary: a full 500-recipient `batchTransfer` measured ~12.8M gas against a ~30M block gas limit on a local chain at the real amounts, leaving headroom for calldata and node variance. Raising it to squeeze out a transaction risks a batch that cannot fit in a block, which strands that chunk mid-run. Do not change `BATCH_SIZE` in `distribute.mjs` without re-measuring.
+The 500 cap is not arbitrary: a full 500-recipient `batchPayReward` measured ~13.85M gas against a ~30M block gas limit on a local chain at the real amounts, leaving ~16M of headroom for calldata and node variance. Raising it to squeeze out a transaction risks a batch that cannot fit in a block, which strands that chunk mid-run. Do not change `BATCH_SIZE` in `distribute.mjs` without re-measuring (use `scripts/measure-gas.mjs`).
 
 If a batch reverts instead of confirming, it paid nobody — the whole batch is atomic — so the state file is untouched and the same recipients are still pending. To isolate the cause: split the pending set into smaller batches (halve the `--limit`, or edit a copy of the recipient list), rerun the smaller batch, and compare the failing subset against `npm run audit` output to find the bad address (zero address, or a recipient whose transfer would overflow). Fix or drop that address, then rerun the original batch size.
 
@@ -303,7 +309,7 @@ The `mode` line says how it reads balances: `multicall3 at 0xcA11…` normally, 
 ## If something goes wrong
 
 - **Chunk stops mid-run:** read the printed reason, then rerun the identical command. Progress is saved per transfer, so nothing is paid twice.
-- **A `batchTransfer` reverts:** no recipient in that batch was paid (the batch is atomic), so the state file is unchanged and the same recipients stay pending. Split the pending set into smaller batches, rerun, and compare the failing subset against `npm run audit` output to find the bad address (zero address, or a transfer that would overflow); fix or drop it, then return to the 500 cap. Do not raise `BATCH_SIZE` to work around it — the 500 cap is measured at ~12.8M gas against a ~30M block limit.
+- **A `batchTransfer` reverts:** no recipient in that batch was paid (the batch is atomic), so the state file is unchanged and the same recipients stay pending. Split the pending set into smaller batches, rerun, and compare the failing subset against `npm run audit` output to find the bad address (zero address, or a transfer that would overflow); fix or drop it, then return to the 500 cap. Do not raise `BATCH_SIZE` to work around it — the 500 cap is measured at ~13.85M gas against a ~30M block limit.
 - **Transaction stuck:** wait for it to confirm or replace it at the same nonce before rerunning; the script re-reads the nonce from `pending` at the start of each run.
 - **Wrong balance arithmetic:** stop and compare the state file against the explorer before sending anything else.
 - **Anything else on mainnet:** the treasury key is the operator and can mint unlimited supply; tokens already minted cannot be pulled back — this is why steps 1–3 exist and why the treasury key must be retired after launch.
