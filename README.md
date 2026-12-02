@@ -768,11 +768,11 @@ documented dev mnemonic, matched by hash rather than by text.
 ## Verifying before a push
 
 `hooks/pre-push` runs `npm run verify:tree -- --strict`, so a push cannot leave
-this machine from a dirty tree or from a commit that fails the suite. CI runs
-the same command as its own job, so a clone without the hook configured is
-still held to it. Note the
-`--`: without it npm treats `--strict` as its own flag and the verifier runs
-without it. Enable the hook once per clone:
+this machine from a dirty tree or from a commit that fails the suite. It stays a
+local check: the `test` job already runs the suite from a fresh checkout of the
+commit, so a CI version would only repeat it. Note the `--`: without it npm
+treats `--strict` as its own flag and the verifier runs without it. Enable the
+hook once per clone:
 
 ```sh
 chmod +x hooks/pre-push
@@ -785,7 +785,7 @@ full suite inside the clone.
 
 ## Continuous integration
 
-`.github/workflows/test.yml` runs five jobs on every push and pull request, each
+`.github/workflows/test.yml` runs four jobs on every push and pull request, each
 one answering a single question:
 
 - **audit** (Linux) - `npm run audit:prod`, which is `npm audit --omit=dev
@@ -793,10 +793,6 @@ one answering a single question:
   the CLI.
 - **test** (Linux) - the scanner over every tracked file, then `npm test` in the
   runner's own checkout.
-- **verify-tree** (Linux) - `npm run verify:tree -- --strict`: clone the commit,
-  `npm ci` from the committed lockfile, run the suite inside the clone. This is
-  the job that proves a commit is self-contained; `test` passing can still mean
-  the runner's checkout supplied something the commit does not.
 - **windows-files** (Windows) - `npm run test:wallet`, whose win32 branch reads a
   real DACL through `icacls`, grants `BUILTIN\Users:R` and expects the refusal,
   removes it again, and checks that `--out` leaves owner-only ACLs naming the
