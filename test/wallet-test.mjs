@@ -32,6 +32,7 @@ import { fileURLToPath } from 'node:url';
 import { HDKey } from '@scure/bip32';
 import * as bitcoin from 'bitcoinjs-lib';
 import { mnemonicToSeedSync } from 'bip39';
+import { annotateFailure } from './annotate.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -64,6 +65,7 @@ function check(label, condition, detail = '') {
     return;
   }
   failures += 1;
+  annotateFailure(label, detail);
   console.log(`  FAIL  ${label}${detail ? ` -> ${detail}` : ''}`);
 }
 

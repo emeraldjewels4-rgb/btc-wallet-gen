@@ -21,6 +21,7 @@ import * as ecc from 'tiny-secp256k1';
 import { generatePrivateKey } from 'viem/accounts';
 import { encode as encodeWif } from 'wif';
 import { EXIT_LOCKED, LockHeldError, acquireRunLock } from '../run-lock.mjs';
+import { annotateFailure } from './annotate.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const ECPair = ECPairFactory(ecc);
@@ -36,6 +37,7 @@ function check(label, condition, detail = '') {
     return;
   }
   failures += 1;
+  annotateFailure(label, detail);
   console.log(`  FAIL  ${label}${detail ? ` -> ${detail}` : ''}`);
 }
 

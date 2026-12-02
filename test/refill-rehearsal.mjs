@@ -16,6 +16,7 @@ import { createPublicClient, defineChain, formatEther, http } from 'viem';
 import { startFakeSlack } from './fake-slack.mjs';
 import { chainAccount, startChain } from './local-chain.mjs';
 import { runDir } from './run-dir.mjs';
+import { annotateFailure } from './annotate.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CHAIN_ID = 31337;
@@ -41,6 +42,7 @@ function check(label, condition, detail = '') {
     return;
   }
   failures += 1;
+  annotateFailure(label, detail);
   console.log(`  FAIL  ${label}${detail ? ` -> ${detail}` : ''}`);
 }
 

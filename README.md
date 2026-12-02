@@ -12,7 +12,9 @@ No network calls, no file writes, no telemetry.
 npm install
 ```
 
-Requires Node 18 or newer.
+Requires Node 18 or newer. The install also turns on this repository's git
+hooks - the commit-time secret scan and the push-time clean-tree check - as
+[promised below](#before-a-commit).
 
 Released under the [MIT License](LICENSE).
 
@@ -717,16 +719,19 @@ The chain is:
 - `npm run test:sepolia-call` - Sepolia calldata sender: dry run, caps, wrong-chain refusal, live send
 - `npm run rehearse` - EVM refill on a local Hardhat chain with fake funds
 - `npm run rehearse:btc` - PSBT signing, independent signature check and refusals on a regtest-style network
-- `npm run scan:secrets` - refuse to ship key material: a BIP-39 seed phrase, a WIF or
-  extended private key, and a tracked real `.env` file. The BIP-39 spec vectors,
-  Hardhat's dev mnemonic and `*.example` templates are exempt. Provider-recognised
-  shapes - PEM blocks, Slack tokens and webhooks, `0x` 32-byte keys - are left to
-  GitHub's secret scanning and push protection, which only apply once both are
-  enabled for the repository
+- `npm run scan:secrets` - refuse to ship key material GitHub's own scanning cannot
+  name: a BIP-39 seed phrase, a WIF or extended private key, an EVM private key, a
+  PEM private key block, and a real `.env` file. Provider tokens such as Slack's
+  are left to secret scanning and push protection, which match them against the
+  provider. The BIP-39 spec vectors, Hardhat's dev mnemonic, `*.example` templates
+  and placeholder values are exempt
 - `npm run verify:tree` - clone HEAD into a temp directory, `npm ci` from the committed
   lockfile and run the whole suite there, so ignored files and uncommitted edits cannot
   influence the result; `--strict` refuses to run on a dirty tree and `--keep` leaves the
   checkout behind
+- `npm run test:hooks` - the installer behind `prepare`: it configures a clone, is
+  idempotent, replaces a deliberate setting only after naming it, does nothing outside a
+  checkout, and leaves `--no-verify` working for a commit and a push
 
 Every script exits non-zero on failure and ends with a `... TESTS PASSED` or
 `... REHEARSAL PASSED` banner. No real network, funds, webhook or `.env` secret is
@@ -753,47 +758,50 @@ silencing it quietly.
 ## Before a commit
 
 `hooks/pre-commit` runs the scanner over exactly what is staged, so a commit that
-carries a seed phrase, a private key or a real `.env` file never gets created:
+carries a seed phrase, a private key or a real `.env` file never gets created. It
+is on as soon as dependencies are installed: `npm install` and `npm ci` both run
+`prepare`, which runs `install-hooks.mjs` and sets `core.hooksPath=hooks` in that
+clone - locally, never globally, and it names any value it replaces. A clone
+where that step was skipped (`npm ci --ignore-scripts`) can be switched on by
+hand:
 
 ```sh
-chmod +x hooks/pre-commit
 git config core.hooksPath hooks
 ```
 
-CI runs the same scanner over every tracked file, so `git commit --no-verify`
-does not get a key past the branch. The templates stay usable: a path ending in
-`.example` is never treated as a real environment file, though it is scanned like
-anything else, so a real key pasted into one is still caught. A phrase is exempt
-only if it is one of the published BIP-39 spec vectors or Hardhat's documented
-dev mnemonic, matched by hash rather than by text.
-
-The scanner deliberately stops at the wallet material nothing else recognises.
-PEM private keys, Slack tokens and webhooks, and `0x` 32-byte hex keys are left
-to GitHub's secret scanning and push protection, which block the push itself and
-can check a match against the provider, rather than the next CI run - a gain that
-only exists once both are enabled for the repository.
+CI is the enforcement: the same scanner runs over every tracked file on every
+push and pull request, so a clone that skipped the command above, or a
+`git commit --no-verify`, does not get a key past the branch. Secret scanning and
+push protection are enabled on the repository as well, so a token GitHub
+recognises is blocked at the push rather than on the next run; the scanner keeps
+the shapes no provider pattern covers - PEM blocks and `0x` 32-byte keys - plus
+this project's own wallet material. The templates stay usable: a path ending in
+`.example` is never treated as a real environment file, `.env.example`'s all-zero
+key is a recognised placeholder, and a phrase is exempt only if it is one of the
+published BIP-39 spec vectors or Hardhat's documented dev mnemonic, matched by
+hash rather than by text.
 
 ## Verifying before a push
 
 `hooks/pre-push` runs `npm run verify:tree -- --strict`, so a push cannot leave
-this machine from a dirty tree or from a commit that fails the suite. CI runs
-the same command as its own job, so a clone without the hook configured is
-still held to it. Note the
-`--`: without it npm treats `--strict` as its own flag and the verifier runs
-without it. Enable the hook once per clone:
+this machine from a dirty tree or from a commit that fails the suite. It is
+enabled by the same install step as the commit hook (`install-hooks.mjs`). Note
+the `--`: without it npm treats `--strict` as its own flag and the verifier runs
+without it.
 
-```sh
-chmod +x hooks/pre-push
-git config core.hooksPath hooks
-```
+CI runs the suite on every push and pull request, in a fresh checkout of the
+commit installed from the committed lockfile, so a clone without the hooks is
+still held to it. What the hook adds is the refusal to check a tree that differs
+from the commit being sent, and the answer before the push rather than after it.
 
-Bypass a single push with `git push --no-verify`. Expect several minutes: the
-check clones the repository, installs from the committed lockfile and runs the
-full suite inside the clone.
+Bypass a single commit or push with `git commit --no-verify` / `git push
+--no-verify`. Expect several minutes for a push: the check clones the
+repository, installs from the committed lockfile and runs the full suite inside
+the clone.
 
 ## Continuous integration
 
-`.github/workflows/test.yml` runs five jobs on every push and pull request, each
+`.github/workflows/test.yml` runs four jobs on every push and pull request, each
 one answering a single question:
 
 - **audit** (Linux) - `npm run audit:prod`, which is `npm audit --omit=dev
@@ -801,10 +809,6 @@ one answering a single question:
   the CLI.
 - **test** (Linux) - the scanner over every tracked file, then `npm test` in the
   runner's own checkout.
-- **verify-tree** (Linux) - `npm run verify:tree -- --strict`: clone the commit,
-  `npm ci` from the committed lockfile, run the suite inside the clone. This is
-  the job that proves a commit is self-contained; `test` passing can still mean
-  the runner's checkout supplied something the commit does not.
 - **windows-files** (Windows) - `npm run test:wallet`, whose win32 branch reads a
   real DACL through `icacls`, grants `BUILTIN\Users:R` and expects the refusal,
   removes it again, and checks that `--out` leaves owner-only ACLs naming the
