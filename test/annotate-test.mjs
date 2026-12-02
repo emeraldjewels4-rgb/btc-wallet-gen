@@ -88,11 +88,6 @@ check(
     '::error title=50%25%3A scan%0D%0Akeys%2C wrong::carriage%0Dreturn 50%25',
   JSON.stringify(reserved.out),
 );
-check(
-  'a carriage return in the detail is escaped',
-  reserved.out.includes('::carriage%0Dreturn 50%25'),
-  JSON.stringify(reserved.out),
-);
 const oneLine = reserved.out.trim();
 check(
   'the annotation is one line, with every percent signed as an escape',
