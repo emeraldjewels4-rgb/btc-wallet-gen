@@ -29,3 +29,26 @@ jobs:
 
       - name: Run tests
         run: npm test
+
+  # Windows has no signals: Node emulates them with TerminateProcess, and the
+  # cleanup that stops a live chain child when startup fails had never run there.
+  # This job starts and stops the chain on that platform and reads the process
+  # table to prove no node is left behind.
+  windows-chain:
+    name: rehearsal chain on Windows
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@v5
+
+      - name: Set up Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Start and stop the rehearsal chain
+        run: npm run test:chain
