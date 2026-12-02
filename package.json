@@ -39,7 +39,7 @@
     "test:publish": "node test/publish-status-test.mjs",
     "test:secrets": "node test/secret-scan-test.mjs",
     "scan:secrets": "node secret-scan.mjs",
-    "audit:prod": "node audit-prod.mjs",
+    "audit:prod": "npm audit --omit=dev --audit-level=high",
     "verify:tree": "node verify-tree.mjs"
   },
   "dependencies": {

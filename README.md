@@ -739,15 +739,14 @@ CI fails on high or critical advisories in the packages that ship with the CLI:
 npm run audit:prod
 ```
 
-Development-only packages (hardhat and its tree) are out of scope: they never
-ship with the CLI, and gating on them would make the check noisy enough to be
-ignored. An advisory that cannot be fixed, or genuinely cannot affect this
-project, goes in `audit-allowlist.json` with its GHSA id, the package, a reason
-and a `reviewBy` date. The check fails on three things of its own: an unlisted
-advisory, an entry whose review date has passed, and an entry that no longer
-matches a reported advisory - so an accepted risk cannot quietly become
-permanent. `ws` and the optional `zod` peer are currently held at patched
-releases by the `overrides` in `package.json`, which is why the list is empty.
+That is npm's own gate over the committed lockfile - it needs no install and no
+code of ours. Development dependencies (hardhat and its tree) are out of scope:
+they never ship with the CLI, and gating on them would make the check noisy
+enough to be ignored. There is no allowlist and no bypass: a shipped advisory is
+fixed by updating the package or pinning a patched release under `overrides`
+(as `ws` and the optional `zod` peer are held today), and an advisory that truly
+cannot be fixed means changing this gate deliberately in review rather than
+silencing it quietly.
 
 ## Before a commit
 
@@ -789,9 +788,9 @@ full suite inside the clone.
 `.github/workflows/test.yml` runs five jobs on every push and pull request, each
 one answering a single question:
 
-- **audit** (Linux) - `npm run audit:prod`: no high or critical advisory in a
-  package that ships with the CLI, and no allowlist entry that is unlisted, past
-  its review date or no longer matching a live advisory.
+- **audit** (Linux) - `npm run audit:prod`, which is `npm audit --omit=dev
+  --audit-level=high`: no high or critical advisory in a package that ships with
+  the CLI.
 - **test** (Linux) - the scanner over every tracked file, then `npm test` in the
   runner's own checkout.
 - **verify-tree** (Linux) - `npm run verify:tree -- --strict`: clone the commit,

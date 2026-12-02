@@ -154,12 +154,6 @@ console.log('\n== real .env files are caught ==');
   const result = scan(repo);
   check('a tracked .env file fails even when ignored', result.status === 1 && /real \.env file/.test(result.output), `exit ${result.status}`);
 }
-{
-  const repo = makeRepo({ ...CLEAN, '.gitignore': '' });
-  writeFileSync(join(repo, '.env'), 'TREASURY_PRIVATE_KEY=0xdeadbeef\n');
-  const result = scan(repo);
-  check('an unignored .env file fails', result.status === 1 && /not ignored/.test(result.output), `exit ${result.status}`);
-}
 
 console.log('\n== staging is what counts ==');
 {

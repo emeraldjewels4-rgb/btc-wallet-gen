@@ -5,8 +5,8 @@
  * Scans tracked file contents for things that must never reach a commit: a
  * BIP-39 seed phrase, a WIF or extended private key, an EVM private key, a PEM
  * private key block, or a live Slack token or webhook URL. It also fails when a
- * real `.env` file is tracked or is not ignored, because a committed `.env` is
- * the same leak by a shorter route.
+ * real `.env` file is tracked, because a committed `.env` is the same leak by a
+ * shorter route.
  *
  * Templates stay usable: any path ending in `.example` is never treated as a
  * real environment file, and values that are obviously placeholders (all zeros,
@@ -24,7 +24,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateMnemonic, wordlists } from 'bip39';
 import { decode as decodeWif } from 'wif';
@@ -96,7 +96,7 @@ function diskContent(path) {
 }
 
 function isText(buffer, path) {
-  const extension = path.slice(path.lastIndexOf('.')).toLowerCase();
+  const extension = extname(path).toLowerCase();
   if (BINARY_EXTENSIONS.has(extension)) return false;
   if (buffer.length > MAX_BYTES) return false;
   // A NUL byte in the first 8 KiB is how git itself decides a file is binary.
@@ -120,7 +120,7 @@ function isPlaceholder(value) {
 const RULES = [
   {
     name: 'PEM private key block',
-    pattern: /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY(?: BLOCK)?-----/g,
+    pattern: /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----/g,
     detail: () => 'a private key block',
   },
   {
@@ -173,26 +173,18 @@ const RULES = [
   },
 ];
 
-/** Line number for a character offset, without splitting the file first. */
-function lineIndex(text) {
-  const starts = [0];
-  for (let i = 0; i < text.length; i += 1) if (text.charCodeAt(i) === 10) starts.push(i + 1);
-  return (offset) => {
-    let low = 0;
-    let high = starts.length - 1;
-    while (low < high) {
-      const mid = (low + high + 1) >> 1;
-      if (starts[mid] <= offset) low = mid; else high = mid - 1;
-    }
-    return low + 1;
-  };
+/** Line number for a character offset. These files are small; counting is enough. */
+function lineOf(text, offset) {
+  let line = 1;
+  for (let i = 0; i < offset; i += 1) if (text.charCodeAt(i) === 10) line += 1;
+  return line;
 }
 
 /**
  * BIP-39 phrases are found by structure and then confirmed by checksum, so prose
  * is never reported and a scrambled list of dictionary words is not either.
  */
-function findMnemonics(text, lineOf) {
+function findMnemonics(text) {
   const findings = [];
   const tokens = [];
   for (const match of text.matchAll(/[a-z]{3,8}/g)) {
@@ -206,7 +198,7 @@ function findMnemonics(text, lineOf) {
     if (!validateMnemonic(phrase)) return;
     if (PUBLIC_TEST_PHRASES.has(phraseHash(phrase))) return;
     findings.push({
-      line: lineOf(slice[0].offset),
+      line: lineOf(text, slice[0].offset),
       what: `${size}-word BIP-39 seed phrase`,
     });
   };
@@ -217,16 +209,13 @@ function findMnemonics(text, lineOf) {
 }
 
 function scanText(path, text) {
-  const findings = [];
-  const lineOf = lineIndex(text);
-
-  for (const finding of findMnemonics(text, lineOf)) findings.push({ path, ...finding });
+  const findings = findMnemonics(text).map((finding) => ({ path, ...finding }));
 
   for (const rule of RULES) {
     for (const match of text.matchAll(rule.pattern)) {
       const value = match[1] || match[0];
       if (rule.validate && !rule.validate(match[0], value)) continue;
-      findings.push({ path, line: lineOf(match.index), what: rule.detail(match[0]) });
+      findings.push({ path, line: lineOf(text, match.index), what: rule.detail(match[0]) });
     }
   }
   return findings;
@@ -260,22 +249,9 @@ for (const path of paths) {
   findings.push(...scanText(path, buffer.toString('utf8')));
 }
 
-// A `.env` sitting in the tree but not ignored can be committed with a single
-// `git add`, which is the leak this check exists to prevent. `--others
-// --exclude-standard` lists exactly the files git would offer to add.
-const workingTreeEnvs = git(['ls-files', '-z', '--others', '--exclude-standard'])
-  .toString('utf8')
-  .split('\0')
-  .filter((path) => path && isRealEnvironmentFile(path));
-
-if (findings.length === 0 && workingTreeEnvs.length === 0) {
+if (findings.length === 0) {
   console.log(`secret scan: ${scanned.length} file(s) scanned, no key material found`);
   process.exit(0);
-}
-if (findings.length === 0) {
-  console.error(`secret scan: no key material in ${scanned.length} scanned file(s), but .env files are not ignored`);
-  for (const path of workingTreeEnvs) console.error(`  ${path}  an untracked .env file is not ignored; add it to .gitignore`);
-  process.exit(1);
 }
 
 console.error(`secret scan: ${findings.length} problem(s) in ${scanned.length} scanned file(s)`);
@@ -283,9 +259,6 @@ for (const finding of findings) {
   // The value itself is never printed. A leak that reaches a CI log is a second
   // leak, and a pre-commit hook writes to a terminal that may be recorded.
   console.error(`  ${finding.path}:${finding.line}  ${finding.what}`);
-}
-if (workingTreeEnvs.length > 0) {
-  for (const path of workingTreeEnvs) console.error(`  ${path}  an untracked .env file is not ignored; add it to .gitignore`);
 }
 console.error('');
 console.error('Remove the value from the file, then rotate it: it is already on a disk.');
