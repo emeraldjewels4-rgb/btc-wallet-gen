@@ -3,10 +3,15 @@
  * Refuse to ship key material.
  *
  * Scans tracked file contents for things that must never reach a commit: a
- * BIP-39 seed phrase, a WIF or extended private key, an EVM private key, a PEM
- * private key block, or a live Slack token or webhook URL. It also fails when a
- * real `.env` file is tracked, because a committed `.env` is the same leak by a
- * shorter route.
+ * BIP-39 seed phrase, a WIF or extended private key, an EVM private key, or a
+ * PEM private key block. It also fails when a real `.env` file is tracked,
+ * because a committed `.env` is the same leak by a shorter route.
+ *
+ * Provider tokens are deliberately not matched here. Secret scanning and push
+ * protection cover them, know the provider's format, can check whether a match
+ * is live, and block the push instead of the next CI run. What is left are the
+ * shapes no provider pattern names - a PEM block and a 0x-prefixed 32-byte key
+ * are shapes, not credentials - plus this project's own wallet material.
  *
  * Templates stay usable: any path ending in `.example` is never treated as a
  * real environment file, and values that are obviously placeholders (all zeros,
@@ -118,6 +123,11 @@ function isPlaceholder(value) {
 }
 
 const RULES = [
+  // Provider tokens are not listed: secret scanning and push protection cover
+  // them, check a match against the provider and block the push itself. What is
+  // left here are the shapes no provider pattern matches - a PEM block and a
+  // 0x-prefixed key are shapes, not credentials - plus this project's own
+  // wallet material, which nothing else recognises.
   {
     name: 'PEM private key block',
     pattern: /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----/g,
@@ -155,21 +165,6 @@ const RULES = [
     pattern: /(?:private[_-]?key|priv[_-]?key|secret[_-]?key|signer)\s*[:=]\s*['"]?([0-9a-fA-F]{64})\b/gi,
     validate: (match, value) => !isPlaceholder(value),
     detail: () => 'a 32-byte hex private key next to a key name',
-  },
-  {
-    name: 'Slack token',
-    pattern: /\bxox[abprs]-[0-9A-Za-z-]{10,}\b/g,
-    detail: () => 'a Slack token',
-  },
-  {
-    name: 'Slack webhook URL',
-    pattern: /https:\/\/hooks\.slack\.com\/services\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+/g,
-    // The example file documents the shape with XXX/YYY/ZZZ, which cannot work.
-    validate: (match) => {
-      const parts = match.split('/services/')[1].split('/');
-      return parts.every((part) => part.length >= 6 && !/^(x+|y+|z+)$/i.test(part));
-    },
-    detail: () => 'a Slack webhook URL with a real token',
   },
 ];
 

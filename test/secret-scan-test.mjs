@@ -71,11 +71,14 @@ function scan(directory, extra = []) {
   return { status: result.status, output: `${result.stdout || ''}${result.stderr || ''}` };
 }
 
-// The .env.example from this repository, including the shapes that must not trip
-// the scanner: a 64-zero key and a XXX/YYY/ZZZ webhook.
+// The .env.example shape that must not trip the scanner: a 64-zero key.
+//
+// The commented Slack webhook lines that file also carries are deliberately not
+// reproduced here. With the Slack rules gone no rule matches them, so keeping
+// them would assert nothing - and the real file is still scanned by
+// `npm run scan:secrets`, which is where a regression would show first.
 const ENV_TEMPLATE = [
   'TREASURY_PRIVATE_KEY=0x0000000000000000000000000000000000000000000000000000000000000000',
-  '# SLACK_WEBHOOK_URL=https://hooks.slack.com/services/XXX/YYY/ZZZ',
   '# MAX_REFILL_ETH=0.01',
   '',
 ].join('\n');
@@ -136,16 +139,6 @@ console.log('\n== key material is caught ==');
   const end = ['-----END', 'OPENSSH', 'PRIVATE KEY-----'].join(' ');
   const result = scan(makeRepo({ ...CLEAN, 'id_ed25519': `${begin}\nb3BlbnNzaC1rZXktdjEAAAAA\n${end}\n` }));
   check('a PEM private key block fails', result.status === 1 && /private key block/.test(result.output), `exit ${result.status} ${result.output.trim().split('\n')[1] || ''}`);
-}
-{
-  const token = `xoxb-${randomBytes(8).toString('hex')}-${randomBytes(8).toString('hex')}`;
-  const result = scan(makeRepo({ ...CLEAN, 'notify.env.txt': `SLACK=${token}\n` }));
-  check('a Slack token fails', result.status === 1 && /Slack token/.test(result.output), `exit ${result.status}`);
-}
-{
-  const hook = `https://hooks.slack.com/services/T${randomBytes(6).toString('hex')}/B${randomBytes(6).toString('hex')}/${randomBytes(12).toString('hex')}`;
-  const result = scan(makeRepo({ ...CLEAN, 'alerts.md': `${hook}\n` }));
-  check('a real Slack webhook fails', result.status === 1 && /Slack webhook/.test(result.output), `exit ${result.status}`);
 }
 
 console.log('\n== real .env files are caught ==');

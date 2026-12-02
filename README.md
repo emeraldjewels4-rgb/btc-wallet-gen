@@ -719,10 +719,12 @@ The chain is:
 - `npm run test:sepolia-call` - Sepolia calldata sender: dry run, caps, wrong-chain refusal, live send
 - `npm run rehearse` - EVM refill on a local Hardhat chain with fake funds
 - `npm run rehearse:btc` - PSBT signing, independent signature check and refusals on a regtest-style network
-- `npm run scan:secrets` - refuse to ship key material: a BIP-39 seed phrase, a WIF or
-  extended private key, an EVM private key, a PEM private key block, a live Slack
-  token or webhook, and a real `.env` file. The BIP-39 spec vectors, Hardhat's dev
-  mnemonic, `*.example` templates and placeholder values are exempt
+- `npm run scan:secrets` - refuse to ship key material GitHub's own scanning cannot
+  name: a BIP-39 seed phrase, a WIF or extended private key, an EVM private key, a
+  PEM private key block, and a real `.env` file. Provider tokens such as Slack's
+  are left to secret scanning and push protection, which match them against the
+  provider. The BIP-39 spec vectors, Hardhat's dev mnemonic, `*.example` templates
+  and placeholder values are exempt
 - `npm run verify:tree` - clone HEAD into a temp directory, `npm ci` from the committed
   lockfile and run the whole suite there, so ignored files and uncommitted edits cannot
   influence the result; `--strict` refuses to run on a dirty tree and `--keep` leaves the
@@ -769,12 +771,15 @@ git config core.hooksPath hooks
 
 CI is the enforcement: the same scanner runs over every tracked file on every
 push and pull request, so a clone that skipped the command above, or a
-`git commit --no-verify`, does not get a key past the branch. The templates stay
-usable: a path ending in `.example` is never treated as a real environment file,
-`.env.example`'s all-zero key and `XXX/YYY/ZZZ` webhook are recognised
-placeholders, and a phrase is exempt only if it is one of the published BIP-39
-spec vectors or Hardhat's documented dev mnemonic, matched by hash rather than
-by text.
+`git commit --no-verify`, does not get a key past the branch. Secret scanning and
+push protection are enabled on the repository as well, so a token GitHub
+recognises is blocked at the push rather than on the next run; the scanner keeps
+the shapes no provider pattern covers - PEM blocks and `0x` 32-byte keys - plus
+this project's own wallet material. The templates stay usable: a path ending in
+`.example` is never treated as a real environment file, `.env.example`'s all-zero
+key is a recognised placeholder, and a phrase is exempt only if it is one of the
+published BIP-39 spec vectors or Hardhat's documented dev mnemonic, matched by
+hash rather than by text.
 
 ## Verifying before a push
 
