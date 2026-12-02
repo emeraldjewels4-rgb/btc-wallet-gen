@@ -60,13 +60,18 @@ async function rpc(url, method, params = []) {
  * Pids of `hardhat node` processes started on `port`. Both halves of the marker
  * are required, so an unrelated process that happens to hold the number is not
  * counted and the helper's own child cannot be missed.
+ *
+ * The name test is what keeps the query from finding itself: on Windows the
+ * command line of the PowerShell process running this query contains both
+ * markers as literal text, so without it every poll counts one phantom process
+ * and "nothing left behind" can never be true.
  */
 function chainProcesses(port) {
   const marker = `--port ${port}`;
   if (process.platform === 'win32') {
     const script =
       'Get-CimInstance Win32_Process | ' +
-      `Where-Object { $_.CommandLine -and $_.CommandLine.Contains('hardhat') -and $_.CommandLine.Contains('${marker}') } | ` +
+      `Where-Object { $_.Name -ieq 'node.exe' -and $_.CommandLine -and $_.CommandLine.Contains('hardhat') -and $_.CommandLine.Contains('${marker}') } | ` +
       'ForEach-Object { $_.ProcessId }';
     const result = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8' });
     if (result.error) throw new Error(`could not list Windows processes: ${result.error.message}`);
@@ -112,8 +117,9 @@ try {
     (await rpc(chain.url, 'eth_accounts'))[0].toLowerCase() === chainAccount(0).address.toLowerCase(),
   );
   // If this fails the detector is blind, and every "nothing left behind" check
-  // below would pass for the wrong reason.
-  check('the running chain is visible in the process table', chainProcesses(port).length === 1, `pids: ${chainProcesses(port).join(', ')}`);
+  // below would pass for the wrong reason. At least one, because how many
+  // processes a `hardhat node` run amounts to is the tool's business, not ours.
+  check('the running chain is visible in the process table', chainProcesses(port).length >= 1, `pids: ${chainProcesses(port).join(', ')}`);
 } catch (err) {
   check('the chain starts', false, err.message);
 }
