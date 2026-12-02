@@ -258,6 +258,10 @@ After each chunk of 500:
 
 Repeat until 10,004 recipients are paid, or drop `--limit` to run the remainder in one go — recipients are sent in batches of up to 500 per transaction, so a full run is a few dozen transactions rather than 10,004.
 
+The 500 cap is not arbitrary: a full 500-recipient `batchTransfer` measured ~12.8M gas against a ~30M block gas limit on a local chain at the real amounts, leaving headroom for calldata and node variance. Raising it to squeeze out a transaction risks a batch that cannot fit in a block, which strands that chunk mid-run. Do not change `BATCH_SIZE` in `distribute.mjs` without re-measuring.
+
+If a batch reverts instead of confirming, it paid nobody — the whole batch is atomic — so the state file is untouched and the same recipients are still pending. To isolate the cause: split the pending set into smaller batches (halve the `--limit`, or edit a copy of the recipient list), rerun the smaller batch, and compare the failing subset against `npm run audit` output to find the bad address (zero address, or a recipient whose transfer would overflow). Fix or drop that address, then rerun the original batch size.
+
 ## 8. Final state
 
 Confirm it from the chain rather than from the distribution run's own log:
@@ -280,6 +284,7 @@ The `mode` line says how it reads balances: `multicall3 at 0xcA11…` normally, 
 ## If something goes wrong
 
 - **Chunk stops mid-run:** read the printed reason, then rerun the identical command. Progress is saved per transfer, so nothing is paid twice.
+- **A `batchTransfer` reverts:** no recipient in that batch was paid (the batch is atomic), so the state file is unchanged and the same recipients stay pending. Split the pending set into smaller batches, rerun, and compare the failing subset against `npm run audit` output to find the bad address (zero address, or a transfer that would overflow); fix or drop it, then return to the 500 cap. Do not raise `BATCH_SIZE` to work around it — the 500 cap is measured at ~12.8M gas against a ~30M block limit.
 - **Transaction stuck:** wait for it to confirm or replace it at the same nonce before rerunning; the script re-reads the nonce from `pending` at the start of each run.
 - **Wrong balance arithmetic:** stop and compare the state file against the explorer before sending anything else.
 - **Anything else on mainnet:** there is no owner, pause or rescue. Tokens already sent cannot be pulled back — this is why steps 1–3 exist.
