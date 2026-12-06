@@ -62,6 +62,28 @@ jobs:
       - name: Run tests
         run: npm test
 
+  # Proves the commit is self-contained: clone it, `npm ci` from the committed
+  # lockfile, run the full suite inside the clone. The `test` job above runs the
+  # suite in the checkout the runner already made, so it can pass on a tree that
+  # is not reproducible from the commit alone; this job cannot. It deliberately
+  # installs nothing in the outer checkout, which is what lets `--strict` prove
+  # the working tree was clean when the clone was taken.
+  verify-tree:
+    name: verify the commit from a clean clone
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+
+      - name: Clone, install from the lockfile, run the suite there
+        run: npm run verify:tree -- --strict
+
   # The wallet suite carries the Windows halves of windows-acl.mjs and
   # file-permissions.mjs. On win32 it reads a real DACL through icacls, grants a
   # group and expects the refusal, removes it again, and checks that --out
