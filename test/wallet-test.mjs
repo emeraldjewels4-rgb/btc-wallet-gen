@@ -994,18 +994,23 @@ check('a missing passphrase file exits 1', run.code === 1, `exit ${run.code}`);
 check('and names the file', /cannot read the passphrase file .*missing\.txt/.test(run.out), run.out.trim());
 
 console.log('\n== reading the passphrase from the terminal ==');
-run = await runWalletPrompted(['--count', '1'], 'secret\r');
+// Deliberately not a BIP-39 word. The phrase below is freshly generated, so a
+// passphrase that is itself in the wordlist (`secret`, say) made the
+// not-echoed check fail whenever the seed happened to contain it - about one
+// run in 86 - while nothing had been echoed.
+const typedPassphrase = 'prompt-passphrase-42';
+run = await runWalletPrompted(['--count', '1'], `${typedPassphrase}\r`);
 check('the prompt exits 0', run.code === 0, `exit ${run.code}: ${run.out}`);
 check('it asks without saying what is typed', /BIP-39 passphrase \(empty for none\): /.test(run.out), run.out);
-check('the passphrase is not echoed', !run.out.includes('secret'), run.out);
+check('the passphrase is not echoed', !run.out.includes(typedPassphrase), run.out);
 
 const promptedPhrase = (run.stdout.match(/^ {2}((?:[a-z]+ ){23}[a-z]+)$/m) ?? [])[1] ?? '';
 const promptedAddress = (run.stdout.match(/^ {2}#0 .*(bc1q[0-9a-z]+)$/m) ?? [])[1] ?? '';
 check('it generated a phrase', promptedPhrase.split(' ').length === 24, run.out);
 check(
   'the typed word is the passphrase it used',
-  promptedAddress === addressFor(promptedPhrase, 'secret'),
-  `printed ${promptedAddress} vs derived ${addressFor(promptedPhrase, 'secret')}`,
+  promptedAddress === addressFor(promptedPhrase, typedPassphrase),
+  `printed ${promptedAddress} vs derived ${addressFor(promptedPhrase, typedPassphrase)}`,
 );
 
 run = await runWalletPrompted(['--count', '1'], '\r');
