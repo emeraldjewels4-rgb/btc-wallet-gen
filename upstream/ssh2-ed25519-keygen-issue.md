@@ -1,5 +1,7 @@
 # `generateKeyPairSync('ed25519')` can emit a 31-byte public key that `utils.parseKey()` then rejects
 
+**Status:** filed upstream as [mscdex/ssh2#1536](https://github.com/mscdex/ssh2/pull/1536) against `master` (`320c624`), carrying the patch in this directory unchanged; the branch is `emeraldjewels4-rgb/ssh2` `fix-ed25519-and-ec-bitstring` (`ccefa27`). [#1533](https://github.com/mscdex/ssh2/pull/1533) fixes the same ed25519 site in a different shape — it requires the BIT STRING to be 33 bytes — and leaves the identical `case 'ec'` loop in place, so #1536 covers both sites through one helper and either can land first. Keep this copy in step with whatever upstream merges.
+
 ## Summary
 
 `utils.generateKeyPairSync('ed25519')` produces an OpenSSH key pair whose public key is occasionally **31 bytes instead of 32**, so the pair that was just generated fails `utils.parseKey()`, and `new Server({ hostKeys: [pair.private] })` throws `Cannot parse privateKey: Malformed OpenSSH private key`. Roughly **1 in 256** generated keys is affected, so anything that mints a host key or a throwaway test key at start-up fails intermittently — in CI that is a suite that goes red once every few hundred runs and passes on re-run.
@@ -98,6 +100,8 @@ A patch against 1.17.0 is attached as `ssh2-ed25519-keygen.patch` (`git apply -p
 ## Verification of the patch
 
 Applied to 1.17.0, same machine, same script:
+
+Re-measured later against `master` (`320c624`, 29 Nov 2026) with the same script: **36 of 8000** ed25519 draws failed on stock master (0.45%) and **0 of 8000** with the patch, with 0 pub/priv disagreements across 8000 patched draws; ecdsa 256/384/521 (100 each) and rsa 2048 (50) were unaffected on both sides.
 
 | check | stock 1.17.0 | patched |
 |---|---|---|
