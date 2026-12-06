@@ -88,9 +88,29 @@ function npmRunner() {
   };
 }
 
+// git exports GIT_DIR and friends to hooks, and this script is the verifier the
+// pre-push hook runs. An inherited GIT_DIR makes every git call below describe
+// the caller's repository instead of the clone it names: `git -C <clone> status`
+// with GIT_DIR set reports the source repository's index against the clone's
+// worktree, which reads as a clone full of unexpected changes. Every repository
+// this script touches is named explicitly, so the inherited points are dropped.
+const INHERITED_GIT_VARS = [
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_INDEX_FILE',
+  'GIT_COMMON_DIR',
+  'GIT_PREFIX',
+  'GIT_NAMESPACE',
+  'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+];
+const ENV = { ...process.env };
+for (const name of INHERITED_GIT_VARS)
+  delete ENV[name];
+
 function run(command, args, cwd, label, shell = false) {
   log(label);
-  const result = spawnSync(command, args, { cwd, stdio: 'inherit', shell });
+  const result = spawnSync(command, args, { cwd, stdio: 'inherit', shell, env: ENV });
   if (result.error) {
     log(`${label}: could not start (${result.error.message})`);
     return 2;
@@ -103,7 +123,7 @@ function run(command, args, cwd, label, shell = false) {
 }
 
 function git(cwd, args) {
-  const result = spawnSync('git', args, { cwd, encoding: 'utf8' });
+  const result = spawnSync('git', args, { cwd, encoding: 'utf8', env: ENV });
   if (result.status !== 0) {
     fail(`git ${args.join(' ')} failed: ${(result.stderr || '').trim()}`, 2);
   }
