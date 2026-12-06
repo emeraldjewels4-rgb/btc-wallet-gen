@@ -157,12 +157,12 @@ console.log('\n== the hooks actually run, and --no-verify still skips them ==');
   check('git push --no-verify goes through and the branch lands', pushBypassed.status === 0 && arrived, `exit ${pushBypassed.status}: ${pushBypassed.output.trim()}`);
 }
 
-console.log('\n== outside a checkout there is nothing to configure ==');
+console.log('\n== outside a checkout git refuses, and the installer says so ==');
 {
   const directory = mkdtempSync(join(tmpdir(), 'install-hooks-plain-'));
   copyFileSync(INSTALLER, join(directory, 'install-hooks.mjs'));
   const result = install(directory);
-  check('a directory with no git exits 0 and says nothing', result.status === 0 && result.output.trim() === '', `exit ${result.status}: ${result.output.trim()}`);
+  check('a directory with no git exits 1 and names the setting it could not write', result.status === 1 && /could not set core\.hooksPath/.test(result.output), `exit ${result.status}: ${result.output.trim()}`);
 }
 
 console.log('');

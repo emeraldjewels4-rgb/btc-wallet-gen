@@ -10,8 +10,8 @@
  * Usage:
  *   node install-hooks.mjs    # also: npm run prepare
  *
- * Exit codes: 0 configured, already configured, or nothing here to configure;
- * 1 git refused to write the setting.
+ * Exit codes: 0 configured, already configured; 1 git refused to write the
+ * setting.
  */
 
 import { spawnSync } from 'node:child_process';
@@ -24,10 +24,6 @@ const HOOKS = 'hooks';
 function git(args) {
   return spawnSync('git', args, { cwd: ROOT, encoding: 'utf8' });
 }
-
-// A tarball, or a copy with no git, has nothing to configure.
-const inside = git(['rev-parse', '--is-inside-work-tree']);
-if (inside.status !== 0 || inside.stdout.trim() !== 'true') process.exit(0);
 
 const current = git(['config', '--local', '--get', 'core.hooksPath']);
 const existing = current.status === 0 ? current.stdout.trim() : '';
