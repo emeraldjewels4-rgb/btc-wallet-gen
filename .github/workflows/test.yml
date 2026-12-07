@@ -14,6 +14,15 @@ on:
 permissions:
   contents: read
 
+# Every setup-node pin reads one of these. NODE_VERSION is the line the
+# existing jobs use; NODE_FLOOR is the exact minimum in engines.node, tested by
+# its own job; NODE_LTS is the current Active LTS (Node 26 "Lithium" at
+# 2026-12-07). Changing a value here changes every job that reads it.
+env:
+  NODE_VERSION: '24'
+  NODE_FLOOR: '24.0.0'
+  NODE_LTS: '26'
+
 concurrency:
   # A pull request supersedes its earlier runs on every new push, and so does a
   # branch that is not the default one: that is churn worth dropping. A push to
@@ -84,9 +93,9 @@ jobs:
 
   # The toolchain is declared in package.json so a Dockerfile, a CI image or a
   # contributor reads the same answer, and this job is where the declaration is
-  # checked rather than trusted: every other job pins Node by hand, so without
-  # this the pin lives only in the workflow and drifts from the file that says
-  # what the project actually runs on.
+  # checked rather than trusted: every other job pins Node from the workflow
+  # environment above, so without this the pins could still drift from the file
+  # that says what the project actually runs on.
   toolchain:
     name: toolchain matches package.json
     # Both platforms, deliberately: the check spawns npm, and how that is done
@@ -105,7 +114,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '24'
+          node-version: ${{ env.NODE_VERSION }}
 
       # The check is a script with its own test (test/toolchain-test.mjs) rather
       # than commands inlined here: the pass case and both failure modes belong
@@ -127,7 +136,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '24'
+          node-version: ${{ env.NODE_VERSION }}
 
       # `npm audit --omit=dev` reads package-lock.json, so this deliberately
       # skips `npm ci` and cannot be slowed down by an unrelated install failure.
@@ -144,7 +153,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '24'
+          node-version: ${{ env.NODE_VERSION }}
 
       - name: Install dependencies
         run: npm ci
@@ -155,6 +164,49 @@ jobs:
       # actually gates the branch.
       - name: Scan for key material and real .env files
         run: npm run scan:secrets
+
+      - name: Run tests
+        run: npm test
+
+  # The suite normally runs on the latest 24.x. These two jobs put the
+  # declaration on trial at its edges: 24.0.0 is the exact floor, so a syntax or
+  # dependency fix that needs a later 24.x cannot hide behind the default pin;
+  # 26 is the Active LTS, where the next upgrade will land. Both run the whole
+  # suite, including check:toolchain, rather than only setup-node.
+  node-floor:
+    name: minimum Node (engines floor)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_FLOOR }}
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests
+        run: npm test
+
+  node-lts:
+    name: current Node LTS
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_LTS }}
+
+      - name: Install dependencies
+        run: npm ci
 
       - name: Run tests
         run: npm test
@@ -176,7 +228,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '24'
+          node-version: ${{ env.NODE_VERSION }}
 
       # `git archive` writes the committed tree and nothing else: no `.git`, no
       # untracked leftovers. The guard below refuses to continue if the result
@@ -299,7 +351,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '24'
+          node-version: ${{ env.NODE_VERSION }}
 
       - name: Clone, install from the lockfile, run the suite there
         run: npm run verify:tree -- --strict
@@ -321,7 +373,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '24'
+          node-version: ${{ env.NODE_VERSION }}
 
       - name: Install dependencies
         run: npm ci
@@ -347,7 +399,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '24'
+          node-version: ${{ env.NODE_VERSION }}
 
       - name: Install dependencies
         run: npm ci
@@ -373,7 +425,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '24'
+          node-version: ${{ env.NODE_VERSION }}
 
       - name: Install dependencies
         run: npm ci

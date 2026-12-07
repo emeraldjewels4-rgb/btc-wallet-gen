@@ -21,7 +21,7 @@ function parseVersion(value) {
   return match ? match.slice(1).map(Number) : null;
 }
 
-function versionBelow(running, floor) {
+export function versionBelow(running, floor) {
   if (running[0] !== floor[0]) return running[0] < floor[0];
   if (running[1] !== floor[1]) return running[1] < floor[1];
   return running[2] < floor[2];

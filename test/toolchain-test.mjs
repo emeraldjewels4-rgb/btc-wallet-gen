@@ -19,11 +19,54 @@ import { mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import yaml from 'js-yaml';
 import { annotateFailure } from './annotate.mjs';
-import { toolchainProblems } from '../toolchain.mjs';
+import { toolchainProblems, versionBelow } from '../toolchain.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SCRIPT = join(ROOT, 'check-toolchain.mjs');
+const WORKFLOW = join(ROOT, '.github', 'workflows', 'test.yml');
+const PACKAGE = join(ROOT, 'package.json');
+
+/** [major, minor, patch] for a setup-node pin, treating a missing part as 0. */
+function parsePin(value) {
+  const match = /^v?(\d+)(?:\.(\d+|x))?(?:\.(\d+|x))?$/.exec(String(value ?? '').trim());
+  if (!match) return null;
+  const part = (text) => (text === undefined || text === 'x' ? 0 : Number(text));
+  return [Number(match[1]), part(match[2]), part(match[3])];
+}
+
+function pinText(pin) {
+  return pin.join('.');
+}
+
+/** Every setup-node pin, resolved from workflow env, in workflow order. */
+function setupNodePins(workflow) {
+  const env = workflow?.env ?? {};
+  const pins = [];
+  for (const [jobName, job] of Object.entries(workflow?.jobs ?? {})) {
+    for (const step of job.steps ?? []) {
+      if (!String(step.uses ?? '').startsWith('actions/setup-node@')) continue;
+      const raw = step.with?.['node-version'];
+      if (raw === undefined) throw new Error(`${jobName}: setup-node has no node-version`);
+
+      const text = String(raw).trim();
+      const envRef = /^\$\{\{\s*env\.([A-Z0-9_]+)\s*\}\}$/.exec(text);
+      let value;
+      if (envRef) {
+        if (!(envRef[1] in env)) throw new Error(`${jobName}: env.${envRef[1]} is not defined`);
+        value = String(env[envRef[1]]);
+      } else if (text.includes('${{')) {
+        throw new Error(`${jobName}: unsupported node-version expression ${text}`);
+      } else {
+        value = text;
+      }
+
+      pins.push({ job: jobName, raw: text, value, version: parsePin(value) });
+    }
+  }
+  return pins;
+}
 
 let passed = 0;
 const failures = [];
@@ -183,6 +226,99 @@ console.log('\n== the predicate holds the boundary and the tolerance ==');
 
   const unreadable = problemsFor({ nodeVersion: 'twenty-four', npmVersion: 'latest' });
   check('versions that cannot be read are problems too', unreadable.length === 2, JSON.stringify(unreadable));
+}
+
+console.log('\n== every setup-node pin satisfies engines.node ==');
+{
+  const workflow = yaml.load(readFileSync(WORKFLOW, 'utf8'));
+  const pkg = JSON.parse(readFileSync(PACKAGE, 'utf8'));
+  const pins = setupNodePins(workflow);
+  const env = workflow.env ?? {};
+  const floorMatch = /^>=(\d+)\.(\d+)\.(\d+)$/.exec(pkg.engines?.node ?? '');
+  const floor = floorMatch ? floorMatch.slice(1).map(Number) : null;
+
+  check('the workflow has setup-node pins', pins.length > 0, `${pins.length} found`);
+  const unreadable = pins.filter((pin) => !pin.version);
+  check(
+    'every pin names a concrete version',
+    unreadable.length === 0,
+    unreadable.map((pin) => `${pin.job}: ${pin.raw}`).join(', '),
+  );
+
+  const notFromEnv = pins.filter((pin) => !/^\$\{\{\s*env\.[A-Z0-9_]+\s*\}\}$/.test(pin.raw));
+  check(
+    'every setup-node pin comes from the workflow env',
+    notFromEnv.length === 0,
+    notFromEnv.map((pin) => `${pin.job}: ${pin.raw}`).join(', '),
+  );
+  check('the shared default pin is used', pins.some((pin) => pin.raw === '${{ env.NODE_VERSION }}'));
+
+  check('package.json declares a readable floor', floor !== null, pkg.engines?.node);
+  if (floor) {
+    const below = pins.filter((pin) => pin.version && versionBelow(pin.version, floor));
+    check(
+      'no setup-node pin is below engines.node',
+      below.length === 0,
+      below.map((pin) => `${pin.job}: ${pin.value} < ${pinText(floor)}`).join(', '),
+    );
+    check(
+      'a job pins the exact engines floor',
+      pins.some((pin) => pin.value === pinText(floor)),
+      pins.map((pin) => `${pin.job}: ${pin.value}`).join(', '),
+    );
+    check(
+      'NODE_FLOOR is that exact floor',
+      String(env.NODE_FLOOR ?? '') === pinText(floor),
+      `NODE_FLOOR=${JSON.stringify(env.NODE_FLOOR)}`,
+    );
+  }
+
+  const lts = String(env.NODE_LTS ?? '');
+  const ltsVersion = parsePin(lts);
+  check('a job pins the current LTS', pins.some((pin) => pin.value === lts), `NODE_LTS=${JSON.stringify(env.NODE_LTS)}`);
+  check('NODE_LTS is a concrete version', ltsVersion !== null, lts);
+  if (floor && ltsVersion) {
+    check('NODE_LTS is not below the floor', !versionBelow(ltsVersion, floor), `${lts} < ${pinText(floor)}`);
+  }
+
+  const badWorkflow = {
+    env: { NODE_VERSION: '23.9.9' },
+    jobs: {
+      test: {
+        steps: [
+          {
+            uses: 'actions/setup-node@test',
+            with: { 'node-version': '${{ env.NODE_VERSION }}' },
+          },
+        ],
+      },
+    },
+  };
+  const badPin = setupNodePins(badWorkflow)[0];
+  check(
+    'a below-floor workflow pin would be rejected',
+    floor !== null && Boolean(badPin?.version) && versionBelow(badPin.version, floor),
+    `fixture ${badPin?.value}: ${badPin?.version?.join('.') ?? 'unreadable'}`,
+  );
+
+  for (const [jobName, envName] of [
+    ['node-floor', 'NODE_FLOOR'],
+    ['node-lts', 'NODE_LTS'],
+  ]) {
+    const steps = workflow.jobs?.[jobName]?.steps ?? [];
+    const setup = steps.find((step) => String(step.uses ?? '').startsWith('actions/setup-node@'));
+    const commands = steps.map((step) => step.run).filter(Boolean);
+    check(
+      `${jobName} reads env.${envName}`,
+      setup?.with?.['node-version'] === `\${{ env.${envName} }}`,
+      setup?.with?.['node-version'],
+    );
+    check(
+      `${jobName} installs from the lockfile and runs the suite`,
+      commands.includes('npm ci') && commands.includes('npm test'),
+      commands.join('; '),
+    );
+  }
 }
 
 console.log('\n== usage errors are named ==');

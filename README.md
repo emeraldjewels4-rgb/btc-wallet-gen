@@ -31,7 +31,8 @@ holds the machine to it:
 - `npm run check:toolchain` - compares both with the Node and npm actually
   running. It exits `1` when they do not match or the declaration is unusable,
   `2` when package.json or npm cannot be read, and in Actions it annotates a
-  mismatch. `npm test` runs it, and CI runs it on Linux and Windows.
+  mismatch. `npm test` runs it, and CI runs it on Linux and Windows, including
+  the exact floor and the current LTS.
 
 npm itself only warns when `engines` is missed, so this check is what turns the
 declaration into a gate. A Dockerfile should pin the Node major the declaration
@@ -750,7 +751,8 @@ The chain is:
   CI-job lists, the quoted `engines`/`packageManager` values, internal anchors,
   and the Dockerfile against the recipe shown above
 - `npm run test:annotate` - a failed check becomes one escaped Actions error annotation
-- `npm run test:toolchain` - the Node and npm declarations in `package.json`
+- `npm run test:toolchain` - the Node and npm declarations in `package.json`,
+  and that every CI `setup-node` pin satisfies `engines.node`
 - `npm run test:notify` - notifier against a fake webhook
 - `npm run test:lock` - the run lock: exclusivity across processes, dead-run reclaim, refusal before network
 - `npm run test:audit` - the audit appender: one durable line per entry, whole lines under contention
@@ -865,6 +867,10 @@ weekly on a schedule, each one answering a single question:
   the CLI.
 - **test** (Linux) - the scanner over every tracked file, then `npm test` in the
   runner's own checkout.
+- **node-floor** (Linux) - `npm test` on exactly Node 24.0.0, the `engines.node`
+  floor, so a later 24.x patch cannot hide a compatibility problem.
+- **node-lts** (Linux) - `npm test` on Node 26, the Active LTS (Lithium) as of
+  2026-12-07, where the next upgrade will land.
 - **gitless-install** (Linux) - `npm ci` in a tree with no `.git`: the
   installer's deliberate no-op keeps a git-less build installable.
 - **docker-image** (Linux) - builds the Dockerfile recipe with a planted `.env`,
