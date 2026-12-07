@@ -230,6 +230,58 @@ jobs:
           grep -q 'leaving core.hooksPath alone' <<<"$out"
           grep -q 'not a git work tree' <<<"$out"
 
+  # The README's Docker recipe is the other build path that has no work tree:
+  # `npm ci` runs `prepare`, the installer sees no `.git`, says so and exits 0.
+  # This job runs that recipe and then proves the shipped `.dockerignore` is
+  # load-bearing: it plants the local secret shapes the README warns about in
+  # the build context before the build, and asserts that none of them are in the
+  # image. The final step runs the CLI from inside the image, so a successful
+  # dependency install is exercised rather than merely present.
+  docker-image:
+    name: build the Docker image
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # One list drives both the planting step and the in-container assertions, so
+    # a fifth fixture cannot be planted and then left unchecked. The paths are
+    # deliberately dummy contents: these are ignore-rule fixtures, not keys.
+    env:
+      PLANTED_PATHS: .env seed.txt planted.wif node_modules/planted-dockerignore-marker
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Plant ignored files in the build context
+        run: |
+          for path in $PLANTED_PATHS; do
+            mkdir -p "$(dirname "$path")"
+            printf 'PLANTED_DOCKERIGNORE_FIXTURE=%s\n' "$path" > "$path"
+            test -s "$path"
+          done
+
+      - name: Build the image
+        run: docker build --tag btc-wallet-gen:dockerignore-test .
+
+      - name: None of the planted files reached the image
+        run: |
+          docker run --rm --env PLANTED_PATHS btc-wallet-gen:dockerignore-test sh -ec '
+            for path in $PLANTED_PATHS; do
+              if [ -e "/app/$path" ]; then
+                echo "::error::/app/$path reached the image"
+                exit 1
+              fi
+            done
+            if [ ! -d /app/node_modules ]; then
+              echo "::error::npm ci did not create /app/node_modules"
+              exit 1
+            fi
+          '
+
+      - name: wallet.mjs --help runs in the image
+        run: |
+          help="$(docker run --rm btc-wallet-gen:dockerignore-test node wallet.mjs --help)"
+          printf '%s\n' "${help%%$'\n'*}"
+          grep -q '^Usage: node wallet.mjs' <<<"$help"
+
   # Proves the commit is self-contained: clone it, `npm ci` from the committed
   # lockfile, run the full suite inside the clone. The `test` job above runs the
   # suite in the checkout the runner already made, so it can pass on a tree that

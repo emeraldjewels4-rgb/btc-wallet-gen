@@ -746,14 +746,33 @@ npm test
 
 The chain is:
 
+- `npm run test:docs` - this README and the Dockerfile: the test-chain and
+  CI-job lists, the quoted `engines`/`packageManager` values, internal anchors,
+  and the Dockerfile against the recipe shown above
+- `npm run test:annotate` - a failed check becomes one escaped Actions error annotation
+- `npm run test:toolchain` - the Node and npm declarations in `package.json`
 - `npm run test:notify` - notifier against a fake webhook
+- `npm run test:lock` - the run lock: exclusivity across processes, dead-run reclaim, refusal before network
+- `npm run test:audit` - the audit appender: one durable line per entry, whole lines under contention
+- `npm run test:secrets` - the scanner: seed phrases, WIF/xprv/EVM/PEM keys and real `.env` files
+- `npm run test:hooks` - the installer behind `prepare`: it configures a clone, is
+  idempotent, replaces a deliberate setting only after naming it, does nothing outside a
+  checkout, and leaves `--no-verify` working for a commit and a push
+- `npm run test:anchor` - the spend anchor: a shrunken audit log is refused, a grown one re-anchors
+- `npm run test:watchdog` - the dead-man's switch and its alert channel
 - `npm run test:summary` - summary against a fake JSON-RPC node, mempool API and webhook
 - `npm run test:weekly` - ISO-week roll-up: totals, fees, trend, largest refill, skip and guard
 - `npm run test:monthly` - calendar-month and YTD roll-ups, fees, skip and guard
 - `npm run test:wallet` - BIP-39/84 derivation, xpub/tpub watch-only, key refusals
 - `npm run test:sepolia-call` - Sepolia calldata sender: dry run, caps, wrong-chain refusal, live send
+- `npm run test:status` - the status page, and its refusal to publish a secret
+- `npm run test:upload` - SFTP upload against an in-process server, and the safety refusals
+- `npm run test:publish` - refresh-then-upload, and a clean skip when SFTP is unconfigured
 - `npm run rehearse` - EVM refill on a local Hardhat chain with fake funds
 - `npm run rehearse:btc` - PSBT signing, independent signature check and refusals on a regtest-style network
+
+The chain does not run these scripts:
+
 - `npm run scan:secrets` - refuse to ship key material GitHub's own scanning cannot
   name: a BIP-39 seed phrase, a WIF or extended private key, an EVM private key, a
   PEM private key block, and a real `.env` file. Provider tokens such as Slack's
@@ -764,9 +783,8 @@ The chain is:
   lockfile and run the whole suite there, so ignored files and uncommitted edits cannot
   influence the result; `--strict` refuses to run on a dirty tree and `--keep` leaves the
   checkout behind
-- `npm run test:hooks` - the installer behind `prepare`: it configures a clone, is
-  idempotent, replaces a deliberate setting only after naming it, does nothing outside a
-  checkout, and leaves `--no-verify` working for a commit and a push
+- `npm run test:chain` - starts and stops the rehearsal chain, including a startup that
+  fails after the node is serving; the Windows CI job runs it
 
 Every script exits non-zero on failure and ends with a `... TESTS PASSED` or
 `... REHEARSAL PASSED` banner. No real network, funds, webhook or `.env` secret is
@@ -847,6 +865,14 @@ weekly on a schedule, each one answering a single question:
   the CLI.
 - **test** (Linux) - the scanner over every tracked file, then `npm test` in the
   runner's own checkout.
+- **gitless-install** (Linux) - `npm ci` in a tree with no `.git`: the
+  installer's deliberate no-op keeps a git-less build installable.
+- **docker-image** (Linux) - builds the Dockerfile recipe with a planted `.env`,
+  a dummy `seed.txt` backup, a dummy WIF and a `node_modules` marker in the
+  context: none are inside the built image, and `node wallet.mjs --help` exits
+  0.
+- **verify-tree** (Linux) - `npm run verify:tree -- --strict`: clones the commit,
+  installs from the committed lockfile and runs the suite there.
 - **windows-files** (Windows) - `npm run test:wallet`, whose win32 branch reads a
   real DACL through `icacls`, grants `BUILTIN\Users:R` and expects the refusal,
   removes it again, and checks that `--out` leaves owner-only ACLs naming the
@@ -857,6 +883,8 @@ weekly on a schedule, each one answering a single question:
   rehearsal chain and reads the process table to prove no node is left behind.
   Windows has no signals - Node emulates them with `TerminateProcess` - so the
   cleanup that stops a live chain child is different code from the POSIX path.
+- **windows-hooks** (Windows) - `npm run test:hooks` where `git rev-parse` and
+  `realpathSync` can disagree about drive-letter case and short names.
 
 The Windows jobs run the same `npm ci` and the same scripts as the Linux ones;
 what differs is the platform and the code paths that only exist on it.
