@@ -836,8 +836,8 @@ the clone.
 
 ## Continuous integration
 
-`.github/workflows/test.yml` runs these jobs, among others, on every push and
-pull request, each one answering a single question:
+`.github/workflows/test.yml` runs these jobs on every push and pull request, and
+weekly on a schedule, each one answering a single question:
 
 - **actionlint** (Linux) - lints expressions, matrix refs and job/step wiring.
 - **toolchain** (Linux and Windows) - `npm run check:toolchain`, so a runner's
@@ -860,6 +860,17 @@ pull request, each one answering a single question:
 
 The Windows jobs run the same `npm ci` and the same scripts as the Linux ones;
 what differs is the platform and the code paths that only exist on it.
+
+A weekly scheduled run (Mondays 06:17 UTC, deliberately off the hour) and
+`workflow_dispatch` execute the whole workflow - the Windows jobs and
+`verify-tree` included, not just the suite, production audit and actionlint.
+Scheduled runs require this workflow file on the default branch and cover only
+that branch at its latest commit; runs can be delayed, or dropped under high
+load. GitHub disables a schedule in a public repository after 60 days
+without repository activity, and editing the cron in a commit or using the
+Actions tab/API re-enables it - so set a calendar reminder. The schedule has its
+own concurrency group: a running scheduled run is not cancelled by a push or a
+newer scheduled run.
 
 ## Handling the secret
 

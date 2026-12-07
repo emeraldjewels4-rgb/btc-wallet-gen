@@ -3,6 +3,13 @@ name: tests
 on:
   push:
   pull_request:
+  # Weekly, Mondays 06:17 UTC, deliberately off the hour. The schedule's limits
+  # and the steps to re-enable a disabled one are in the README's Continuous
+  # integration section.
+  schedule:
+    - cron: '17 6 * * 1'
+  # Manual runs of the same jobs.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -14,8 +21,13 @@ concurrency:
   # commit and nothing can supersede it - grouping by ref alone would not do it,
   # because a group holds one waiting run and a burst of merges would still drop
   # one, verify-tree included.
-  group: tests-${{ github.ref }}-${{ github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && github.sha || github.event_name }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_name != github.event.repository.default_branch) }}
+  #
+  # The event name is part of every group, so the scheduled run has a group of
+  # its own, and cancel-in-progress is explicitly false for it: a running
+  # scheduled run is not cancelled by a push or a newer scheduled run. The
+  # trailing component is the default-branch push's commit, empty otherwise.
+  group: tests-${{ github.event_name }}-${{ github.ref }}-${{ github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && github.sha || '' }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_name != github.event.repository.default_branch)) }}
 
 # Actions are pinned to commit SHAs, not tags: a tag can be moved to point at new
 # code, and this repository signs and broadcasts transactions that move real
