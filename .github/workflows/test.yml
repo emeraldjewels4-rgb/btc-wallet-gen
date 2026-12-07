@@ -22,6 +22,54 @@ concurrency:
 # funds. The trailing comment is the tag the SHA resolved from, and Dependabot
 # (.github/dependabot.yml) updates both together.
 jobs:
+  # Reads this file the way GitHub will: expressions, matrix references, and job
+  # and step wiring. The concurrency expressions and the toolchain matrix here
+  # were written without ever being evaluated by GitHub, and a typo in either
+  # fails the run rather than the lint. Action inputs are not covered: the
+  # linter cannot fetch action metadata. Nor are `github.event.*` payload fields,
+  # since that context is an untyped object to it - a misspelled field passes.
+  # Those stay a code-review concern.
+  #
+  # Both tools are fetched by version and checked against a recorded digest rather
+  # than run from a third-party action: a tag that can move is not a gate worth
+  # having in this repository. actionlint publishes its checksums as
+  # actionlint_<version>_checksums.txt; shellcheck does not, so its digest below
+  # was recorded from the artifact. Bump by editing a version and its digest
+  # together.
+  actionlint:
+    name: lint the workflow
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      ACTIONLINT_VERSION: 1.7.12
+      ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+      SHELLCHECK_VERSION: 0.12.0
+      SHELLCHECK_SHA256: 28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install actionlint and shellcheck
+        run: |
+          curl -fsSL -o actionlint.tar.gz \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "${ACTIONLINT_SHA256}  actionlint.tar.gz" | sha256sum -c -
+          tar -xzf actionlint.tar.gz actionlint
+
+          # actionlint runs shellcheck over every run: script when it finds one on
+          # PATH, so the verdict would otherwise change with the runner image.
+          curl -fsSL -o shellcheck.tar.xz \
+            "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz"
+          echo "${SHELLCHECK_SHA256}  shellcheck.tar.xz" | sha256sum -c -
+          mkdir -p shellcheck
+          tar -xJf shellcheck.tar.xz -C shellcheck --strip-components=1
+          ./actionlint --version
+          ./shellcheck/shellcheck --version
+
+      # No arguments: it lints every workflow under .github/workflows.
+      - name: Lint .github/workflows
+        run: PATH="$PWD/shellcheck:$PATH" ./actionlint -color
+
   # The toolchain is declared in package.json so a Dockerfile, a CI image or a
   # contributor reads the same answer, and this job is where the declaration is
   # checked rather than trusted: every other job pins Node by hand, so without
@@ -151,8 +199,10 @@ jobs:
         run: |
           out="$(node install-hooks.mjs 2>&1)"
           printf '%s\n' "$out"
-          printf '%s' "$out" | grep -q 'leaving core.hooksPath alone'
-          printf '%s' "$out" | grep -q 'not a git work tree'
+          # Here-string, not a pipe: `grep -q` exits at the first match, and if
+          # `printf` then gets SIGPIPE, `pipefail` fails a pipeline that matched.
+          grep -q 'leaving core.hooksPath alone' <<<"$out"
+          grep -q 'not a git work tree' <<<"$out"
           test ! -e .git
 
       # The other half of a git-less build: a slim base image with no git binary
@@ -164,8 +214,9 @@ jobs:
           node_bin="$(command -v node)"
           out="$(PATH=/nonexistent "$node_bin" install-hooks.mjs 2>&1)"
           printf '%s\n' "$out"
-          printf '%s' "$out" | grep -q 'leaving core.hooksPath alone'
-          printf '%s' "$out" | grep -q 'not a git work tree'
+          # Here-string for the same reason as the step above.
+          grep -q 'leaving core.hooksPath alone' <<<"$out"
+          grep -q 'not a git work tree' <<<"$out"
 
   # Proves the commit is self-contained: clone it, `npm ci` from the committed
   # lockfile, run the full suite inside the clone. The `test` job above runs the

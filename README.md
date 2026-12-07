@@ -839,6 +839,7 @@ the clone.
 `.github/workflows/test.yml` runs these jobs, among others, on every push and
 pull request, each one answering a single question:
 
+- **actionlint** (Linux) - lints expressions, matrix refs and job/step wiring.
 - **toolchain** (Linux and Windows) - `npm run check:toolchain`, so a runner's
   Node floor and npm major satisfy the declaration on both platforms.
 - **audit** (Linux) - `npm run audit:prod`, which is `npm audit --omit=dev
