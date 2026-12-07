@@ -12,11 +12,46 @@ No network calls, no file writes, no telemetry.
 npm install
 ```
 
-Requires Node 18 or newer. The install also turns on this repository's git
-hooks - the commit-time secret scan and the push-time clean-tree check - as
-[promised below](#before-a-commit).
+Requires Node 24 or newer, on npm's 11.x line; the [toolchain](#toolchain)
+section states both and what a Dockerfile should pin. The install also turns on
+this repository's git hooks - the commit-time secret scan and the push-time
+clean-tree check - as [promised below](#before-a-commit).
 
 Released under the [MIT License](LICENSE).
+
+## Toolchain
+
+`package.json` declares what the project runs on, and `npm run check:toolchain`
+holds the machine to it:
+
+- `engines.node: ">=24.0.0"` - the floor CI uses.
+- `packageManager: "npm@11.19.1"` - only the major is compared, because the npm
+  bundled with a Node release varies by patch and a check that failed on that
+  would be noise.
+- `npm run check:toolchain` - compares both with the Node and npm actually
+  running. It exits `1` when they do not match or the declaration is unusable,
+  `2` when package.json or npm cannot be read, and in Actions it annotates a
+  mismatch. `npm test` runs it, and CI runs it on Linux and Windows.
+
+npm itself only warns when `engines` is missed, so this check is what turns the
+declaration into a gate. A Dockerfile should pin the Node major the declaration
+names - `FROM node:24`, not `latest` - and copy the installer before `npm ci`,
+because `prepare` runs it:
+
+```dockerfile
+FROM node:24
+WORKDIR /app
+COPY package.json package-lock.json install-hooks.mjs ./
+RUN npm ci
+COPY . .
+```
+
+At `npm ci` time only the manifests and the installer have been copied, so
+there is no work tree: the installer says it is leaving `core.hooksPath` alone
+and exits `0`, and the install completes. The shipped `.dockerignore` keeps
+`node_modules`, `.git` and the env, seed and state files this project writes out
+of the later `COPY . .`, so neither the host's install nor a seed or key backup
+reaches the image.
 
 ## Generate a new wallet
 
@@ -801,9 +836,11 @@ the clone.
 
 ## Continuous integration
 
-`.github/workflows/test.yml` runs four jobs on every push and pull request, each
-one answering a single question:
+`.github/workflows/test.yml` runs these jobs, among others, on every push and
+pull request, each one answering a single question:
 
+- **toolchain** (Linux and Windows) - `npm run check:toolchain`, so a runner's
+  Node floor and npm major satisfy the declaration on both platforms.
 - **audit** (Linux) - `npm run audit:prod`, which is `npm audit --omit=dev
   --audit-level=high`: no high or critical advisory in a package that ships with
   the CLI.

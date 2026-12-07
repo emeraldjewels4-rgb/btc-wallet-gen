@@ -1,0 +1,27 @@
+# A build context must not carry the treasury key, the host install or local
+# state into an image layer. The **/ prefixes matter: Docker matches from the
+# context root, not at any depth, so a bare name would only protect the top
+# level. The .env* rule also drops the tracked templates; they are documentation,
+# not runtime files.
+**/.git
+**/node_modules
+**/.env*
+**/*.jsonl*
+**/.treasury-*
+**/.wallet-verify-state.json
+**/artifacts
+**/cache
+**/site
+**/*.log
+**/summary-wallets.txt
+**/*.seed.txt
+# Key material the README's --out examples can write.
+**/*.wif
+**/*.pem
+**/*.key
+**/seed.txt
+**/seed-phrase.txt
+**/seedphrase.txt
+**/mnemonic.txt
+loveriver/wallets
+loveriver/build
