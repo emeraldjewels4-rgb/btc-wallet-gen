@@ -8,14 +8,51 @@ permissions:
   contents: read
 
 concurrency:
-  group: tests-${{ github.ref }}
-  cancel-in-progress: true
+  # A pull request supersedes its earlier runs on every new push, and so does a
+  # branch that is not the default one: that is churn worth dropping. A push to
+  # the default branch is the record of what landed, so its group carries the
+  # commit and nothing can supersede it - grouping by ref alone would not do it,
+  # because a group holds one waiting run and a burst of merges would still drop
+  # one, verify-tree included.
+  group: tests-${{ github.ref }}-${{ github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && github.sha || github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_name != github.event.repository.default_branch) }}
 
 # Actions are pinned to commit SHAs, not tags: a tag can be moved to point at new
 # code, and this repository signs and broadcasts transactions that move real
 # funds. The trailing comment is the tag the SHA resolved from, and Dependabot
 # (.github/dependabot.yml) updates both together.
 jobs:
+  # The toolchain is declared in package.json so a Dockerfile, a CI image or a
+  # contributor reads the same answer, and this job is where the declaration is
+  # checked rather than trusted: every other job pins Node by hand, so without
+  # this the pin lives only in the workflow and drifts from the file that says
+  # what the project actually runs on.
+  toolchain:
+    name: toolchain matches package.json
+    # Both platforms, deliberately: the check spawns npm, and how that is done
+    # differs on Windows, where npm is a .cmd shim that needs a shell. A
+    # Linux-only run never reaches that branch, which is the one most likely to
+    # be wrong. The second runner is the cost of covering it.
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+
+      # The check is a script with its own test (test/toolchain-test.mjs) rather
+      # than commands inlined here: the pass case and both failure modes belong
+      # to the suite, where they run on every push, not only in this job.
+      - name: Check the running toolchain against package.json
+        run: npm run check:toolchain
+
   # Runs before the suites: it needs the lockfile and nothing else, so a
   # production advisory is reported in seconds instead of behind an install and
   # two minutes of tests.
@@ -61,6 +98,74 @@ jobs:
 
       - name: Run tests
         run: npm test
+
+  # `npm ci` runs `prepare`, which runs install-hooks.mjs. Every job here checks
+  # out a git work tree, so none of them installs the tree a Dockerfile or a
+  # source tarball produces: the committed files, no `.git`. There the installer
+  # once exited 1, and because `prepare` fails the install with it, `npm ci`
+  # ended in `npm error code 1` - in every git-less build of this repository, and
+  # in no job here. This job is that build.
+  gitless-install:
+    name: install without a work tree
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+
+      # `git archive` writes the committed tree and nothing else: no `.git`, no
+      # untracked leftovers. The guard below refuses to continue if the result
+      # somehow sits inside a repository, because then a later step could pass
+      # for the wrong reason.
+      - name: Copy the committed tree somewhere with no .git
+        run: |
+          dest="$RUNNER_TEMP/gitless"
+          rm -rf "$dest"
+          mkdir -p "$dest"
+          git archive HEAD | tar -x -C "$dest"
+          if enclosing=$(git -C "$dest" rev-parse --show-toplevel 2>/dev/null); then
+            echo "::error::$dest is inside the work tree $enclosing, so this says nothing about a git-less build"
+            exit 1
+          fi
+          if [ -e "$dest/.git" ]; then
+            echo "::error::$dest has a .git"
+            exit 1
+          fi
+          echo "copied $(git ls-tree -r --name-only HEAD | wc -l) files to $dest"
+
+      # The whole assertion: the install completes. Non-zero here is exactly the
+      # regression this job exists for.
+      - name: Install from the lockfile where there is no work tree
+        working-directory: ${{ runner.temp }}/gitless
+        run: npm ci
+
+      # And it must be the deliberate no-op, not an accident: our message, and no
+      # setting written anywhere it could be found.
+      - name: The installer left core.hooksPath alone and said why
+        working-directory: ${{ runner.temp }}/gitless
+        run: |
+          out="$(node install-hooks.mjs 2>&1)"
+          printf '%s\n' "$out"
+          printf '%s' "$out" | grep -q 'leaving core.hooksPath alone'
+          printf '%s' "$out" | grep -q 'not a git work tree'
+          test ! -e .git
+
+      # The other half of a git-less build: a slim base image with no git binary
+      # at all. PATH carries only the running node, so the installer's own call to
+      # git cannot resolve, and the same no-op is expected rather than an error.
+      - name: The installer also copes with no git on PATH
+        working-directory: ${{ runner.temp }}/gitless
+        run: |
+          node_bin="$(command -v node)"
+          out="$(PATH=/nonexistent "$node_bin" install-hooks.mjs 2>&1)"
+          printf '%s\n' "$out"
+          printf '%s' "$out" | grep -q 'leaving core.hooksPath alone'
+          printf '%s' "$out" | grep -q 'not a git work tree'
 
   # Proves the commit is self-contained: clone it, `npm ci` from the committed
   # lockfile, run the full suite inside the clone. The `test` job above runs the
@@ -134,3 +239,29 @@ jobs:
 
       - name: Start and stop the rehearsal chain
         run: npm run test:chain
+
+  # The installer decides whether it is at the root of a work tree by comparing
+  # `git rev-parse --show-toplevel` with realpathSync of its own directory. On
+  # Windows those two can disagree about drive-letter case and short names
+  # (`RUNNER~1`), and a disagreement sends it down the vendored branch: exit 0,
+  # nothing installed, the surrounding repository left alone. That failure is
+  # silent - the suite's own exit-0 check still passes, only the hooks are
+  # missing - which is why it needs this platform, not just a green Linux run.
+  windows-hooks:
+    name: hook installer on Windows
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run the hook installer suite
+        run: npm run test:hooks
