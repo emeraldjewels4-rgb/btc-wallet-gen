@@ -12,12 +12,17 @@
  * install - and there the surrounding repository is someone else's: pointing its
  * `core.hooksPath` at these hooks would put our hooks in front of their commits.
  *
+ * Nothing to configure is not a failure. A source tarball, a Docker image built
+ * from a `COPY` without `.git`, and a machine with no git all reach `prepare`
+ * with no work tree to configure, and exiting non-zero there would fail `npm
+ * install` and `npm ci` over a convenience those trees cannot use anyway.
+ *
  * Usage:
  *   node install-hooks.mjs    # also: npm run prepare
  *
- * Exit codes: 0 configured, already configured, or nothing to configure because
- * this file is not at the root of its own work tree; 1 not inside a git work
- * tree, or git refused to write the setting.
+ * Exit codes: 0 configured, already configured, or nothing to configure - not
+ * inside a work tree, or a copy that is not the root of one; 1 git refused to
+ * write the setting.
  */
 
 import { spawnSync } from 'node:child_process';
@@ -42,10 +47,13 @@ function real(path) {
 
 // Outside a work tree there is nothing to configure and `git config --local`
 // could only fail, so say that rather than surfacing git's error from the write.
+// It is not an error: `prepare` runs on `npm install` and `npm ci`, and failing
+// them would break every Docker image and source tarball that ships this tree
+// without `.git`, where no hook could run in any case.
 const top = git(['rev-parse', '--show-toplevel']);
 if (top.status !== 0) {
-  console.error('[hooks] could not set core.hooksPath: this is not a git work tree');
-  process.exit(1);
+  console.log('[hooks] leaving core.hooksPath alone: this is not a git work tree');
+  process.exit(0);
 }
 
 // A copy that is not the root of the work tree sits inside someone else's

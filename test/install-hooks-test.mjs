@@ -157,13 +157,17 @@ console.log('\n== the hooks actually run, and --no-verify still skips them ==');
   check('git push --no-verify goes through and the branch lands', pushBypassed.status === 0 && arrived, `exit ${pushBypassed.status}: ${pushBypassed.output.trim()}`);
 }
 
-console.log('\n== outside a checkout git refuses, and the installer says so ==');
+console.log('\n== outside a checkout there is nothing to install, and prepare must not fail ==');
 {
+  // A source tarball, or a Docker image built from a COPY without .git, runs this
+  // from `prepare`. Exiting non-zero here fails `npm install` and `npm ci` over
+  // hooks that could not run in that tree anyway.
   const directory = mkdtempSync(join(tmpdir(), 'install-hooks-plain-'));
   copyFileSync(INSTALLER, join(directory, 'install-hooks.mjs'));
   const result = install(directory);
-  check('a directory with no git exits 1 and names the setting it could not write', result.status === 1 && /could not set core\.hooksPath/.test(result.output), `exit ${result.status}: ${result.output.trim()}`);
-  check('and says it is not a work tree', /not a git work tree/.test(result.output), result.output.trim());
+  check('a directory with no git exits 0 so prepare does not fail', result.status === 0, `exit ${result.status}: ${result.output.trim()}`);
+  check('it says it left the setting alone', /leaving core\.hooksPath alone/.test(result.output), result.output.trim());
+  check('and says why: no work tree', /not a git work tree/.test(result.output), result.output.trim());
 }
 
 console.log('\n== a copy vendored into another repository leaves it alone ==');
