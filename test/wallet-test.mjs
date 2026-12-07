@@ -58,6 +58,30 @@ const tpubAccount = testnetAccount.publicExtendedKey;
 const tpubReceive = testnetAccount.deriveChild(0).publicExtendedKey;
 const testnetXprv = testnetAccount.privateExtendedKey;
 
+/**
+ * Whether a phrase reaches an output, which it must not.
+ *
+ * The success message names the file it wrote - "Wrote
+ * /tmp/wallet-out-.../backup.txt (0600: owner only)." - and the BIP-39 wordlist
+ * contains `all`, `only`, `own`, `owner` and `wall`, every one of them inside
+ * that sentence; the terminal variant adds `term` from `terminal.txt`. A single
+ * word therefore collides with a message that leaked nothing, which is why this
+ * looks for three consecutive words of the phrase: a 24-word phrase cannot put
+ * three adjacent words into that message by accident, and a partial leak of
+ * several words still fails.
+ */
+function phrasePrinted(output, phrase) {
+  const words = phrase.split(' ').filter(Boolean);
+  // Whitespace is flattened first: a phrase printed one word per line, or with
+  // indentation, is still the phrase, and the benign message gains no new words
+  // from collapsing its spaces.
+  const flat = output.replace(/\s+/g, ' ');
+  for (let i = 0; i + 3 <= words.length; i += 1) {
+    if (flat.includes(words.slice(i, i + 3).join(' '))) return true;
+  }
+  return false;
+}
+
 let failures = 0;
 function check(label, condition, detail = '') {
   if (condition) {
@@ -254,9 +278,11 @@ const written = readFileSync(phrasePath, 'utf8');
 const writtenPhrase = written.trim();
 check('it writes the 24 words', writtenPhrase.split(' ').length === 24, writtenPhrase);
 check(
-  'and no word of them reaches stdout',
-  !run.stdout.includes(writtenPhrase.split(' ')[0]),
-  run.stdout,
+  'and no run of its words reaches its output',
+  // Both streams: stderr goes to the same terminal, so a phrase printed there is
+  // the leak this check is about. `out` is stdout followed by stderr.
+  !phrasePrinted(run.out, writtenPhrase),
+  run.out,
 );
 check('it says where it wrote', run.stdout.includes(phrasePath), run.stdout);
 
@@ -298,11 +324,31 @@ check('and says what it needs', /needs one of them/.test(run.out), run.out.trim(
 const terminalPath = join(secretDir, 'terminal.txt');
 const onTerminal = await runWalletOnTerminal(['--phrase-only', '--out', terminalPath]);
 check('a terminal accepts --phrase-only --out', onTerminal.code === 0, `exit ${onTerminal.code}: ${onTerminal.out}`);
+const terminalPhrase = readFileSync(terminalPath, 'utf8').trim();
 check(
   'because the phrase goes to the file, not the screen',
-  !onTerminal.stdout.includes(readFileSync(terminalPath, 'utf8').trim().split(' ')[0]),
-  onTerminal.stdout,
+  !phrasePrinted(onTerminal.out, terminalPhrase),
+  onTerminal.out,
 );
+// The leak assertion is only worth having if it fires on a leak and stays quiet
+// on the message that names the file; both are cheap to check here.
+console.log('\n== the phrase-leak assertion itself ==');
+check('a printed phrase is reported', phrasePrinted(`phrase: ${writtenPhrase}\n`, writtenPhrase));
+check(
+  'a short run of its words is reported too',
+  phrasePrinted(writtenPhrase.split(' ').slice(4, 7).join(' '), writtenPhrase),
+  writtenPhrase.split(' ').slice(4, 7).join(' '),
+);
+check(
+  'a phrase split across lines is reported',
+  phrasePrinted(writtenPhrase.split(' ').slice(0, 3).join('\n'), writtenPhrase),
+  'three words on three lines',
+);
+check(
+  'but the written-file message is not',
+  !phrasePrinted('Wrote /tmp/wallet-out-x/backup.txt (0600: owner only).', writtenPhrase),
+);
+
 rmSync(secretDir, { recursive: true, force: true });
 
 console.log('\n== reading the phrase from a file ==');
