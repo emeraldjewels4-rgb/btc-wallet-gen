@@ -358,6 +358,59 @@ const aliceAfterFee = await publicClient.readContract({ address: token, abi: art
 check('fee: transfer fee goes to the active fee wallet', carolAfterFee === carolBeforeFee + feeOf(feeTransfer));
 check('fee: transfer recipient receives the net', aliceAfterFee === aliceBeforeFee + netOf(feeTransfer));
 
+// 11. Governance: fee cap, fee-rate change, pause/unpause.
+const maxFee = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'MAX_FEE_NUMERATOR' });
+check('governance: MAX_FEE_NUMERATOR is 10%', maxFee === 10_000_000n);
+// non-owner cannot setFeeRate.
+await expectRevert('non-owner cannot setFeeRate', async () => aliceWallet.writeContract({
+  address: token, abi: artifact.abi, functionName: 'setFeeRate', args: [1_000_000n],
+}));
+// setFeeRate above cap reverts.
+await expectRevert('setFeeRate above cap reverts', async () => treasuryWallet.writeContract({
+  address: token, abi: artifact.abi, functionName: 'setFeeRate', args: [10_000_001n],
+}));
+// setFeeRate within cap succeeds and updates feeFor.
+const setRateHash = await treasuryWallet.writeContract({
+  address: token, abi: artifact.abi, functionName: 'setFeeRate', args: [1_000_000n],
+});
+const setRateReceipt = await publicClient.waitForTransactionReceipt({ hash: setRateHash });
+check('setFeeRate: receipt success', setRateReceipt.status === 'success');
+const onChainRate = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'FEE_NUMERATOR' });
+check('setFeeRate: rate updated', onChainRate === 1_000_000n);
+// restore default rate.
+const restoreRateHash = await treasuryWallet.writeContract({ address: token, abi: artifact.abi, functionName: 'setFeeRate', args: [666_666n] });
+await publicClient.waitForTransactionReceipt({ hash: restoreRateHash });
+
+// pause: non-owner cannot pause.
+await expectRevert('non-owner cannot pause', async () => aliceWallet.writeContract({
+  address: token, abi: artifact.abi, functionName: 'pause', args: [],
+}));
+const pauseHash = await treasuryWallet.writeContract({ address: token, abi: artifact.abi, functionName: 'pause', args: [] });
+await publicClient.waitForTransactionReceipt({ hash: pauseHash });
+const paused = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'paused' });
+check('pause: paused() is true', paused === true);
+// mint reverts while paused.
+await expectRevert('mint reverts while paused', async () => treasuryWallet.writeContract({
+  address: token, abi: artifact.abi, functionName: 'mint', args: [alice, 1n],
+}));
+// transfer reverts while paused.
+await expectRevert('transfer reverts while paused', async () => treasuryWallet.writeContract({
+  address: token, abi: artifact.abi, functionName: 'transfer', args: [alice, 1n],
+}));
+// unpause by non-owner reverts.
+await expectRevert('non-owner cannot unpause', async () => aliceWallet.writeContract({
+  address: token, abi: artifact.abi, functionName: 'unpause', args: [],
+}));
+const unpauseHash = await treasuryWallet.writeContract({ address: token, abi: artifact.abi, functionName: 'unpause', args: [] });
+await publicClient.waitForTransactionReceipt({ hash: unpauseHash });
+const unpaused = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'paused' });
+check('unpause: paused() is false', unpaused === false);
+// mint works again after unpause.
+const postUnpauseMint = await treasuryWallet.writeContract({ address: token, abi: artifact.abi, functionName: 'mint', args: [alice, 1n],
+});
+const postUnpauseReceipt = await publicClient.waitForTransactionReceipt({ hash: postUnpauseMint });
+check('unpause: mint succeeds again', postUnpauseReceipt.status === 'success');
+
 await stop();
 
 console.log(`\n${passed} passed, ${failed} failed`);
