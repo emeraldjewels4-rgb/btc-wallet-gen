@@ -29,9 +29,11 @@ implemented. Items are ordered by value.
   drift. Why: catches ingestion bugs early. Effort: medium.
 - **Fee revenue dashboard (fiatlord)** Aggregate fee legs by epoch into KPIs +
   chart. Why: treasury visibility without raw event queries. Effort: small.
-- **Forked-chain dry run for set-fee-wallet (tooling)** Run the script against a
-  forked BSC node (like rehearse) before `--live`. Why: catches RPC/nonce
-  issues without spending gas. Effort: small.
+- **Forked-chain dry run for set-fee-wallet (tooling)** ✅ Implemented:
+  `npm run rehearse:set-fee-wallet` spins up a simulated BSC testnet, deploys
+  LOVER, and exercises the dry run, the live change, `FeeWalletUpdated` event
+  verification, the idempotent re-run, and the zero/token/non-owner rejection
+  paths. Catches RPC/nonce/event-parsing issues without gas. Effort: small.
 - **Auto-sweep of fee wallet (tooling)** Periodically move accumulated fees to a
   treasury, with a threshold and dry-run. Why: reduces single-wallet exposure.
   Effort: small.
