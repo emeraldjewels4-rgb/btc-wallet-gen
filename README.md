@@ -12,11 +12,47 @@ No network calls, no file writes, no telemetry.
 npm install
 ```
 
-Requires Node 18 or newer. The install also turns on this repository's git
-hooks - the commit-time secret scan and the push-time clean-tree check - as
-[promised below](#before-a-commit).
+Requires Node 24 or newer, on npm's 11.x line; the [toolchain](#toolchain)
+section states both and what a Dockerfile should pin. The install also turns on
+this repository's git hooks - the commit-time secret scan and the push-time
+clean-tree check - as [promised below](#before-a-commit).
 
 Released under the [MIT License](LICENSE).
+
+## Toolchain
+
+`package.json` declares what the project runs on, and `npm run check:toolchain`
+holds the machine to it:
+
+- `engines.node: ">=24.0.0"` - the floor CI uses.
+- `packageManager: "npm@11.19.1"` - only the major is compared, because the npm
+  bundled with a Node release varies by patch and a check that failed on that
+  would be noise.
+- `npm run check:toolchain` - compares both with the Node and npm actually
+  running. It exits `1` when they do not match or the declaration is unusable,
+  `2` when package.json or npm cannot be read, and in Actions it annotates a
+  mismatch. `npm test` runs it, and CI runs it on Linux and Windows, including
+  the exact floor and the current LTS.
+
+npm itself only warns when `engines` is missed, so this check is what turns the
+declaration into a gate. A Dockerfile should pin the Node major the declaration
+names - `FROM node:24`, not `latest` - and copy the installer before `npm ci`,
+because `prepare` runs it:
+
+```dockerfile
+FROM node:24
+WORKDIR /app
+COPY package.json package-lock.json install-hooks.mjs ./
+RUN npm ci
+COPY . .
+```
+
+At `npm ci` time only the manifests and the installer have been copied, so
+there is no work tree: the installer says it is leaving `core.hooksPath` alone
+and exits `0`, and the install completes. The shipped `.dockerignore` keeps
+`node_modules`, `.git` and the env, seed and state files this project writes out
+of the later `COPY . .`, so neither the host's install nor a seed or key backup
+reaches the image.
 
 ## Generate a new wallet
 
@@ -711,14 +747,34 @@ npm test
 
 The chain is:
 
+- `npm run test:docs` - this README and the Dockerfile: the test-chain and
+  CI-job lists, the quoted `engines`/`packageManager` values, internal anchors,
+  and the Dockerfile against the recipe shown above
+- `npm run test:annotate` - a failed check becomes one escaped Actions error annotation
+- `npm run test:toolchain` - the Node and npm declarations in `package.json`,
+  and that every CI `setup-node` pin satisfies `engines.node`
 - `npm run test:notify` - notifier against a fake webhook
+- `npm run test:lock` - the run lock: exclusivity across processes, dead-run reclaim, refusal before network
+- `npm run test:audit` - the audit appender: one durable line per entry, whole lines under contention
+- `npm run test:secrets` - the scanner: seed phrases, WIF/xprv/EVM/PEM keys and real `.env` files
+- `npm run test:hooks` - the installer behind `prepare`: it configures a clone, is
+  idempotent, replaces a deliberate setting only after naming it, does nothing outside a
+  checkout, and leaves `--no-verify` working for a commit and a push
+- `npm run test:anchor` - the spend anchor: a shrunken audit log is refused, a grown one re-anchors
+- `npm run test:watchdog` - the dead-man's switch and its alert channel
 - `npm run test:summary` - summary against a fake JSON-RPC node, mempool API and webhook
 - `npm run test:weekly` - ISO-week roll-up: totals, fees, trend, largest refill, skip and guard
 - `npm run test:monthly` - calendar-month and YTD roll-ups, fees, skip and guard
 - `npm run test:wallet` - BIP-39/84 derivation, xpub/tpub watch-only, key refusals
 - `npm run test:sepolia-call` - Sepolia calldata sender: dry run, caps, wrong-chain refusal, live send
+- `npm run test:status` - the status page, and its refusal to publish a secret
+- `npm run test:upload` - SFTP upload against an in-process server, and the safety refusals
+- `npm run test:publish` - refresh-then-upload, and a clean skip when SFTP is unconfigured
 - `npm run rehearse` - EVM refill on a local Hardhat chain with fake funds
 - `npm run rehearse:btc` - PSBT signing, independent signature check and refusals on a regtest-style network
+
+The chain does not run these scripts:
+
 - `npm run scan:secrets` - refuse to ship key material GitHub's own scanning cannot
   name: a BIP-39 seed phrase, a WIF or extended private key, an EVM private key, a
   PEM private key block, and a real `.env` file. Provider tokens such as Slack's
@@ -729,9 +785,8 @@ The chain is:
   lockfile and run the whole suite there, so ignored files and uncommitted edits cannot
   influence the result; `--strict` refuses to run on a dirty tree and `--keep` leaves the
   checkout behind
-- `npm run test:hooks` - the installer behind `prepare`: it configures a clone, is
-  idempotent, replaces a deliberate setting only after naming it, does nothing outside a
-  checkout, and leaves `--no-verify` working for a commit and a push
+- `npm run test:chain` - starts and stops the rehearsal chain, including a startup that
+  fails after the node is serving; the Windows CI job runs it
 
 Every script exits non-zero on failure and ends with a `... TESTS PASSED` or
 `... REHEARSAL PASSED` banner. No real network, funds, webhook or `.env` secret is
@@ -801,14 +856,29 @@ the clone.
 
 ## Continuous integration
 
-`.github/workflows/test.yml` runs four jobs on every push and pull request, each
-one answering a single question:
+`.github/workflows/test.yml` runs these jobs on every push and pull request, and
+weekly on a schedule, each one answering a single question:
 
+- **actionlint** (Linux) - lints expressions, matrix refs and job/step wiring.
+- **toolchain** (Linux and Windows) - `npm run check:toolchain`, so a runner's
+  Node floor and npm major satisfy the declaration on both platforms.
 - **audit** (Linux) - `npm run audit:prod`, which is `npm audit --omit=dev
   --audit-level=high`: no high or critical advisory in a package that ships with
   the CLI.
 - **test** (Linux) - the scanner over every tracked file, then `npm test` in the
   runner's own checkout.
+- **node-floor** (Linux) - `npm test` on exactly Node 24.0.0, the `engines.node`
+  floor, so a later 24.x patch cannot hide a compatibility problem.
+- **node-lts** (Linux) - `npm test` on Node 26, the Active LTS (Lithium) as of
+  2026-12-07, where the next upgrade will land.
+- **gitless-install** (Linux) - `npm ci` in a tree with no `.git`: the
+  installer's deliberate no-op keeps a git-less build installable.
+- **docker-image** (Linux) - builds the Dockerfile recipe with a planted `.env`,
+  a dummy `seed.txt` backup, a dummy WIF and a `node_modules` marker in the
+  context: none are inside the built image, and `node wallet.mjs --help` exits
+  0.
+- **verify-tree** (Linux) - `npm run verify:tree -- --strict`: clones the commit,
+  installs from the committed lockfile and runs the suite there.
 - **windows-files** (Windows) - `npm run test:wallet`, whose win32 branch reads a
   real DACL through `icacls`, grants `BUILTIN\Users:R` and expects the refusal,
   removes it again, and checks that `--out` leaves owner-only ACLs naming the
@@ -819,9 +889,22 @@ one answering a single question:
   rehearsal chain and reads the process table to prove no node is left behind.
   Windows has no signals - Node emulates them with `TerminateProcess` - so the
   cleanup that stops a live chain child is different code from the POSIX path.
+- **windows-hooks** (Windows) - `npm run test:hooks` where `git rev-parse` and
+  `realpathSync` can disagree about drive-letter case and short names.
 
 The Windows jobs run the same `npm ci` and the same scripts as the Linux ones;
 what differs is the platform and the code paths that only exist on it.
+
+A weekly scheduled run (Mondays 06:17 UTC, deliberately off the hour) and
+`workflow_dispatch` execute the whole workflow - the Windows jobs and
+`verify-tree` included, not just the suite, production audit and actionlint.
+Scheduled runs require this workflow file on the default branch and cover only
+that branch at its latest commit; runs can be delayed, or dropped under high
+load. GitHub disables a schedule in a public repository after 60 days
+without repository activity, and editing the cron in a commit or using the
+Actions tab/API re-enables it - so set a calendar reminder. The schedule has its
+own concurrency group: a running scheduled run is not cancelled by a push or a
+newer scheduled run.
 
 ## Handling the secret
 

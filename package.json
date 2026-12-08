@@ -5,12 +5,16 @@
   "type": "module",
   "description": "Generate a fresh self-custody Bitcoin wallet locally (BIP-39 seed, BIP-84 native SegWit addresses).",
   "license": "MIT",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "packageManager": "npm@11.19.1",
   "bin": {
     "btc-wallet-gen": "./wallet.mjs"
   },
   "scripts": {
     "prepare": "node install-hooks.mjs",
-    "test": "npm run test:annotate && npm run test:notify && npm run test:lock && npm run test:audit && npm run test:secrets && npm run test:hooks && npm run test:anchor && npm run test:watchdog && npm run test:summary && npm run test:weekly && npm run test:monthly && npm run test:wallet && npm run test:sepolia-call && npm run test:status && npm run test:upload && npm run test:publish && npm run rehearse && npm run rehearse:btc",
+    "test": "npm run test:docs && npm run test:annotate && npm run test:toolchain && npm run test:notify && npm run test:lock && npm run test:audit && npm run test:secrets && npm run test:hooks && npm run test:anchor && npm run test:watchdog && npm run test:summary && npm run test:weekly && npm run test:monthly && npm run test:wallet && npm run test:sepolia-call && npm run test:status && npm run test:upload && npm run test:publish && npm run rehearse && npm run rehearse:btc",
     "generate": "node wallet.mjs",
     "refill": "node refill.mjs",
     "refill:btc": "node btc-refill.mjs",
@@ -20,7 +24,9 @@
     "summary": "node treasury-summary.mjs",
     "weekly": "node treasury-weekly.mjs",
     "monthly": "node treasury-monthly.mjs",
+    "test:docs": "node test/docs-test.mjs",
     "test:annotate": "node test/annotate-test.mjs",
+    "test:toolchain": "node test/toolchain-test.mjs",
     "test:notify": "node test/notify-test.mjs",
     "test:lock": "node test/lock-test.mjs",
     "test:audit": "node test/audit-append-test.mjs",
@@ -43,7 +49,8 @@
     "test:hooks": "node test/install-hooks-test.mjs",
     "scan:secrets": "node secret-scan.mjs",
     "audit:prod": "npm audit --omit=dev --audit-level=high",
-    "verify:tree": "node verify-tree.mjs"
+    "verify:tree": "node verify-tree.mjs",
+    "check:toolchain": "node check-toolchain.mjs"
   },
   "dependencies": {
     "@scure/bip32": "^2.4.0",
@@ -56,7 +63,8 @@
     "wif": "^5.0.0"
   },
   "devDependencies": {
-    "hardhat": "^3.23.0"
+    "hardhat": "^3.23.0",
+    "js-yaml": "^4.3.3"
   },
   "overrides": {
     "ws": "^8.23.1",

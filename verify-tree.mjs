@@ -27,6 +27,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { npmRunner } from './npm-cli.mjs';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 
@@ -72,20 +73,6 @@ function parseArgs(argv) {
     }
   }
   return opts;
-}
-
-// npm is a .cmd shim on Windows, which Node refuses to spawn without a shell.
-// Prefer the npm CLI script next to the running node binary: no shell, no quoting.
-function npmRunner() {
-  const cli = join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
-  if (existsSync(cli)) {
-    return { command: process.execPath, prefix: [cli], shell: false };
-  }
-  return {
-    command: process.platform === 'win32' ? 'npm.cmd' : 'npm',
-    prefix: [],
-    shell: process.platform === 'win32',
-  };
 }
 
 // git exports GIT_DIR and friends to hooks, and this script is the verifier the
