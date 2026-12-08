@@ -346,6 +346,45 @@ jobs:
           printf '%s\n' "${help%%$'\n'*}"
           grep -q '^Usage: node wallet.mjs' <<<"$help"
 
+  # Builds the same image and proves the HEALTHCHECK declared in the Dockerfile
+  # actually reaches `healthy`: a container that starts and exits, or whose
+  # health command fails, must fail this job rather than pass on a green build.
+  docker-runtime:
+    name: Docker runtime healthcheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build the image
+        run: docker build --tag btc-wallet-gen:runtime-test .
+
+      - name: Start the container and wait for a healthy status
+        run: |
+          set -euo pipefail
+          container=btc-wallet-gen-runtime
+          cleanup() { docker rm -f "$container" >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+          docker run -d --name "$container" btc-wallet-gen:runtime-test tail -f /dev/null
+          for attempt in $(seq 1 30); do
+            status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$container")"
+            echo "attempt $attempt: health status = $status"
+            if [ "$status" = "healthy" ]; then
+              exit 0
+            fi
+            if [ "$status" = "unhealthy" ]; then
+              echo "::error::container became unhealthy"
+              docker logs "$container" || true
+              exit 1
+            fi
+            sleep 3
+          done
+          echo "::error::container did not become healthy within 90 seconds"
+          docker inspect "$container" || true
+          docker logs "$container" || true
+          exit 1
+
   # Proves the commit is self-contained: clone it, `npm ci` from the committed
   # lockfile, run the full suite inside the clone. The `test` job above runs the
   # suite in the checkout the runner already made, so it can pass on a tree that

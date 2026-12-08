@@ -40,7 +40,7 @@ names - `FROM node:24`, not `latest` - and copy the installer before `npm ci`,
 because `prepare` runs it:
 
 ```dockerfile
-FROM node:24-alpine
+FROM node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54
 WORKDIR /app
 COPY package.json package-lock.json install-hooks.mjs ./
 RUN npm ci --omit=dev
@@ -891,6 +891,8 @@ weekly on a schedule, each one answering a single question:
   a dummy `seed.txt` backup, a dummy WIF and a `node_modules` marker in the
   context: none are inside the built image, and `node wallet.mjs --help` exits
   0.
+- **docker-runtime** (Linux) - builds the image, starts a container from it,
+  and waits for its Dockerfile `HEALTHCHECK` to report `healthy`.
 - **verify-tree** (Linux) - `npm run verify:tree -- --strict`: clones the commit,
   installs from the committed lockfile and runs the suite there.
 - **windows-files** (Windows) - `npm run test:wallet`, whose win32 branch reads a
