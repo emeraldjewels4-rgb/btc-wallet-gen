@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Changes the LOVER fee wallet on-chain. Dry run unless --live, matching the
 // repo's rule that nothing is signed or broadcast without an explicit flag.
-import { createPublicClient, createWalletClient, formatEther, http, isAddress } from 'viem';
+import { createPublicClient, createWalletClient, formatEther, http, isAddress, parseEventLogs } from 'viem';
 import { bsc, bscTestnet } from 'viem/chains';
 import { privateKeyToAccount } from 'viem/accounts';
 import { existsSync, readFileSync } from 'node:fs';
@@ -143,6 +143,16 @@ if (after.toLowerCase() !== newWalletLower) {
   console.error(`readback mismatch: expected ${newWallet}, got ${after}`);
   process.exit(1);
 }
+const feeEvents = parseEventLogs({ abi: artifact.abi, eventName: 'FeeWalletUpdated', logs: receipt.logs });
+if (feeEvents.length !== 1) {
+  console.error(`expected 1 FeeWalletUpdated event, got ${feeEvents.length}`);
+  process.exit(1);
+}
+if (feeEvents[0].args.newWallet.toLowerCase() !== newWalletLower) {
+  console.error(`event newWallet mismatch: ${feeEvents[0].args.newWallet}`);
+  process.exit(1);
+}
+console.log(`event     FeeWalletUpdated(${feeEvents[0].args.previousWallet} -> ${feeEvents[0].args.newWallet})`);
 console.log(`updated   fee wallet is now ${after}`);
 console.log(`tx        ${hash}`);
 if (chain.blockExplorers) {
