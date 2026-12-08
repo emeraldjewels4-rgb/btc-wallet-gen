@@ -55,6 +55,7 @@ class TestDecodeLog(unittest.TestCase):
         self.assertEqual(ev_decoded["to_address"], TO_ADDR)
         self.assertEqual(ev_decoded["amount"], AMOUNT)
         self.assertEqual(ev_decoded["block_number"], 100)
+        # Transfer is not flagged net_of_fee (the flag targets RewardPaid/OperatorTransfer).
         self.assertEqual(ev_decoded["log_index"], 2)
 
     def test_reward_paid(self):
@@ -67,6 +68,8 @@ class TestDecodeLog(unittest.TestCase):
         self.assertIsNone(ev_decoded["from_address"])
         self.assertEqual(ev_decoded["to_address"], RECIPIENT)
         self.assertEqual(ev_decoded["amount"], AMOUNT)
+        # RewardPaid amounts are net of the 66.6666 bps fee.
+        self.assertTrue(ev_decoded["net_of_fee"])
 
     def test_operator_transfer(self):
         log = make_log(OP_TRANSFER_TOPIC, [
@@ -78,6 +81,8 @@ class TestDecodeLog(unittest.TestCase):
         self.assertEqual(ev_decoded["event_name"], "OperatorTransfer")
         self.assertEqual(ev_decoded["from_address"], FROM_ADDR)
         self.assertEqual(ev_decoded["to_address"], TO_ADDR)
+        # OperatorTransfer amounts are net of the 66.6666 bps fee.
+        self.assertTrue(ev_decoded["net_of_fee"])
 
     def test_unknown_topic_returns_none(self):
         log = make_log("0x" + "f" * 64, [])

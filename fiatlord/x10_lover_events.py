@@ -20,6 +20,11 @@ Event topic0 hashes:
     Transfer(address,address,uint256)          0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef
     RewardPaid(address,uint256)                0xe2403640ba68fed3a2f88b7557551d1993f84b99bb10ff833f0cf8db0c5e0486
     OperatorTransfer(address,address,uint256)  0x721095e2ec15219dd833a9c2e53432eb3d20a40ccba7a7ed3ffcb2c19b0fcf5b
+
+Amount semantics:
+    RewardPaid and OperatorTransfer carry the NET amount the recipient
+    receives after the 66.6666 bps LOVER fee; the fee is paid to feeWallet as
+    a separate Transfer. Consumers must treat `amount` as net, not gross.
 """
 import argparse
 import json
@@ -146,6 +151,10 @@ def decode_log(log):
         from_addr = None
         to_addr = None
     amount = decode_amount(log.get("data", "0x"))
+    # RewardPaid and OperatorTransfer report the NET amount the recipient
+    # receives after the 66.6666 bps LOVER fee; the fee itself is minted to
+    # feeWallet as a separate Transfer. Consumers must not treat these as gross.
+    net_of_fee = event_name in ("RewardPaid", "OperatorTransfer")
     return {
         "tx_hash": log.get("transactionHash"),
         "block_number": hex_to_int(log.get("blockNumber")),
@@ -154,6 +163,7 @@ def decode_log(log):
         "from_address": from_addr,
         "to_address": to_addr,
         "amount": amount,
+        "net_of_fee": net_of_fee,
     }
 
 
