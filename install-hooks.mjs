@@ -26,8 +26,8 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { realpathSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
@@ -35,14 +35,6 @@ const HOOKS = 'hooks';
 
 function git(args) {
   return spawnSync('git', args, { cwd: ROOT, encoding: 'utf8' });
-}
-
-function real(path) {
-  try {
-    return realpathSync(path);
-  } catch {
-    return path;
-  }
 }
 
 // Outside a work tree there is nothing to configure and `git config --local`
@@ -58,8 +50,11 @@ if (top.status !== 0) {
 
 // A copy that is not the root of the work tree sits inside someone else's
 // repository - a vendored dependency or a local-path install - so its setting is
-// left alone rather than pointed at these hooks.
-if (real(top.stdout.trim()) !== real(ROOT)) {
+// left alone rather than pointed at these hooks. The check is done on the
+// filesystem rather than by comparing git's toplevel string to ROOT: on Windows
+// the two can differ in case or path separators even when they name the same
+// directory, which made the installer wrongly skip a real checkout.
+if (!existsSync(join(ROOT, '.git'))) {
   console.log('[hooks] leaving core.hooksPath alone: this is not the root of its own work tree');
   process.exit(0);
 }
