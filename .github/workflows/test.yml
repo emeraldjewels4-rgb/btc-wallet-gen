@@ -364,6 +364,7 @@ jobs:
         run: |
           set -euo pipefail
           container=btc-wallet-gen-runtime
+          # shellcheck disable=SC2329
           cleanup() { docker rm -f "$container" >/dev/null 2>&1 || true; }
           trap cleanup EXIT
           docker run -d --name "$container" btc-wallet-gen:runtime-test tail -f /dev/null
