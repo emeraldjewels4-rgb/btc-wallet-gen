@@ -358,29 +358,7 @@ const bobAfterFee = await publicClient.readContract({ address: token, abi: artif
 check('fee: transfer fee goes to the active fee wallet', carolAfterFee === carolBeforeFee + feeOf(feeTransfer));
 check('fee: transfer recipient receives the net', bobAfterFee === bobBeforeFee + netOf(feeTransfer));
 
-// 11. Governance: fee cap, fee-rate change, pause/unpause.
-const maxFee = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'MAX_FEE_NUMERATOR' });
-check('governance: MAX_FEE_NUMERATOR is 10%', maxFee === 10_000_000n);
-// non-owner cannot setFeeRate.
-await expectRevert('non-owner cannot setFeeRate', async () => aliceWallet.writeContract({
-  address: token, abi: artifact.abi, functionName: 'setFeeRate', args: [1_000_000n],
-}));
-// setFeeRate above cap reverts.
-await expectRevert('setFeeRate above cap reverts', async () => treasuryWallet.writeContract({
-  address: token, abi: artifact.abi, functionName: 'setFeeRate', args: [10_000_001n],
-}));
-// setFeeRate within cap succeeds and updates feeFor.
-const setRateHash = await treasuryWallet.writeContract({
-  address: token, abi: artifact.abi, functionName: 'setFeeRate', args: [1_000_000n],
-});
-const setRateReceipt = await publicClient.waitForTransactionReceipt({ hash: setRateHash });
-check('setFeeRate: receipt success', setRateReceipt.status === 'success');
-const onChainRate = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'FEE_NUMERATOR' });
-check('setFeeRate: rate updated', onChainRate === 1_000_000n);
-// restore default rate.
-const restoreRateHash = await treasuryWallet.writeContract({ address: token, abi: artifact.abi, functionName: 'setFeeRate', args: [666_666n] });
-await publicClient.waitForTransactionReceipt({ hash: restoreRateHash });
-
+// 11. Governance: emergency pause only (the fee rate is immutable).
 // pause: non-owner cannot pause.
 await expectRevert('non-owner cannot pause', async () => aliceWallet.writeContract({
   address: token, abi: artifact.abi, functionName: 'pause', args: [],

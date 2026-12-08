@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { flag, loadEnv } from './env.mjs';
-import { FEE_DENOMINATOR, DEFAULT_FEE_NUMERATOR as FEE_NUMERATOR } from './fee.mjs';
+import { FEE_DENOMINATOR, FEE_NUMERATOR } from './fee.mjs';
 import { loadPrivateKey } from './treasury.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');

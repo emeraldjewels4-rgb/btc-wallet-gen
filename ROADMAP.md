@@ -6,12 +6,11 @@ implemented. Items are ordered by value.
 
 ## Implemented
 
-- **Fee cap invariant + emergency pause + fee-rate governance (contract)**
-  `LoverRiver` now inherits `Pausable`, exposes owner-only `pause()`/`unpause()`,
-  and `setFeeRate(uint256)` capped at `MAX_FEE_NUMERATOR` (10%). `FEE_NUMERATOR`
-  is now mutable state (default 666_666). Why: gives the owner a bounded, safe
-  way to react to bugs or market conditions without a contract migration, while
-  preventing a compromised key from raising the fee past 10%. Effort: medium.
+- **Emergency pause (contract)** ✅ Implemented: `LoverRiver` inherits
+  `Pausable` with owner-only `pause()`/`unpause()`. The fee rate stays
+  **immutable** (666_666/100_000_000): review concluded a mutable rate adds
+  governance attack surface for little benefit, and a change is better done via
+  redeployment. `MAX_FEE_NUMERATOR` was dropped as dead code. Effort: small.
 - **Fee-wallet rotation event verification (tooling)** `set-fee-wallet.mjs` now
   parses and asserts the `FeeWalletUpdated` event in the receipt. Why: closes
   the gap between "tx succeeded" and "the right event fired". Effort: small.

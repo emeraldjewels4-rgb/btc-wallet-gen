@@ -12,18 +12,14 @@ import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
 ///         compromised key cannot mint beyond the declared ceiling. The ERC-20
 ///         implementation is OpenZeppelin's audited `ERC20` plus `Ownable`.
 /// @dev Every mint and every transfer charges a fee in LOVER (66.6666 basis
-///      points by default), sent to `feeWallet`. The fee is deducted from the
-///      gross amount, so the recipient receives the net. The owner can change
-///      `feeWallet` and the fee rate (capped at 10%); the owner can also pause
-///      transfers in an emergency.
+///      points), sent to `feeWallet`. The fee is deducted from the gross amount,
+///      so the recipient receives the net. The rate is immutable; the owner can
+///      change `feeWallet` and pause transfers in an emergency.
 contract LoverRiver is ERC20, Ownable, Pausable {
     /// @notice Fee numerator: 66.6666 basis points = 666_666 / 100_000_000.
-    /// @dev Mutable via `setFeeRate`, but never above `MAX_FEE_NUMERATOR`.
-    uint256 public FEE_NUMERATOR = 666_666;
+    uint256 public constant FEE_NUMERATOR = 666_666;
     /// @notice Fee denominator (100%).
     uint256 public constant FEE_DENOMINATOR = 100_000_000;
-    /// @notice Hard cap on the fee rate: 10% (10_000_000 / 100_000_000).
-    uint256 public constant MAX_FEE_NUMERATOR = 10_000_000;
 
     /// @notice Maximum total supply. 0 means unlimited.
     uint256 public immutable CAP;
@@ -43,9 +39,6 @@ contract LoverRiver is ERC20, Ownable, Pausable {
     event OperatorTransfer(address indexed from, address indexed to, uint256 amount);
     event FeeWalletUpdated(address indexed previousWallet, address indexed newWallet);
     event FeeExemptionUpdated(address indexed account, bool exempt);
-    event FeeRateUpdated(uint256 previousNumerator, uint256 newNumerator);
-    event PausedBy(address indexed account);
-    event UnpausedBy(address indexed account);
 
     constructor(address treasury, uint256 cap) ERC20("loveriver", "LOVER") Ownable(treasury) {
         require(treasury != address(0), "LoverRiver: treasury is the zero address");
@@ -63,7 +56,7 @@ contract LoverRiver is ERC20, Ownable, Pausable {
     }
 
     /// @notice Fee charged on `amount` at the current rate, rounded down.
-    function feeFor(uint256 amount) public view returns (uint256) {
+    function feeFor(uint256 amount) public pure returns (uint256) {
         return (amount * FEE_NUMERATOR) / FEE_DENOMINATOR;
     }
 
@@ -87,26 +80,14 @@ contract LoverRiver is ERC20, Ownable, Pausable {
         emit FeeExemptionUpdated(account, exempt);
     }
 
-    /// @notice Change the fee rate (numerator over FEE_DENOMINATOR). Operator only.
-    ///         Capped at MAX_FEE_NUMERATOR (10%) so a compromised key cannot
-    ///         raise the fee beyond the declared ceiling.
-    function setFeeRate(uint256 newNumerator) external onlyOwner whenNotPaused {
-        require(newNumerator <= MAX_FEE_NUMERATOR, "LoverRiver: fee rate above cap");
-        uint256 previous = FEE_NUMERATOR;
-        FEE_NUMERATOR = newNumerator;
-        emit FeeRateUpdated(previous, newNumerator);
-    }
-
     /// @notice Pause all transfers and minting. Operator only.
     function pause() external onlyOwner {
         _pause();
-        emit PausedBy(msg.sender);
     }
 
     /// @notice Resume transfers and minting. Operator only.
     function unpause() external onlyOwner {
         _unpause();
-        emit UnpausedBy(msg.sender);
     }
 
     /// @dev Mint `amount` gross and return the net sent to `to`.
