@@ -11,6 +11,7 @@
     "keystore": "node scripts/keystore.mjs",
     "verify:input": "node scripts/verify-input.mjs",
     "deploy": "node scripts/deploy.mjs",
+    "set-fee-wallet": "node scripts/set-fee-wallet.mjs",
     "distribute": "node scripts/distribute.mjs",
     "audit": "node scripts/audit.mjs",
     "rehearse": "node scripts/rehearse.mjs",
