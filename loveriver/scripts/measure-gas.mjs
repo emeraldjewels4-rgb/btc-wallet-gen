@@ -7,9 +7,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createPublicClient, createWalletClient, defineChain, http, parseEther } from 'viem';
-import { privateKeyToAccount } from 'viem/accounts';
-import { generatePrivateKey, privateKeyToAccount as pta } from 'viem/accounts';
+import { createPublicClient, createWalletClient, defineChain, http } from 'viem';
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { chainAccount, startChain } from '../../test/local-chain.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -49,14 +48,31 @@ const deployReceipt = await publicClient.waitForTransactionReceipt({ hash: deplo
 const token = deployReceipt.contractAddress;
 console.log(`deploy gas: ${deployReceipt.gasUsed}`);
 
+// The real run starts with five fresh admin recipients at 1,401,998 each.
+const adminAmount = 1_401_998n * 10n ** 18n;
+const adminRecipients = [];
+const adminAmounts = [];
+for (let i = 0; i < 5; i++) {
+  const pk = generatePrivateKey();
+  const acct = privateKeyToAccount(pk);
+  adminRecipients.push(acct.address);
+  adminAmounts.push(adminAmount);
+}
+const adminHash = await walletClient.writeContract({
+  address: token, abi: artifact.abi, functionName: 'batchPayReward',
+  args: [adminRecipients, adminAmounts],
+});
+const adminReceipt = await publicClient.waitForTransactionReceipt({ hash: adminHash });
+console.log(`first batchPayReward 5 admins: gasUsed=${adminReceipt.gasUsed}`);
+
 // Build 500 recipients.
 const N = 500;
 const recipients = [];
 const amounts = [];
-const per = 1_000n * 10n ** 18n; // 1000 LOVER each
+const per = 6_999_999n * 10n ** 18n; // the real holder allocation
 for (let i = 0; i < N; i++) {
   const pk = generatePrivateKey();
-  const acct = pta(pk);
+  const acct = privateKeyToAccount(pk);
   recipients.push(acct.address);
   amounts.push(per);
 }
@@ -80,7 +96,7 @@ const transferRecipients = [];
 const transferAmounts = [];
 for (let i = 0; i < N; i++) {
   const pk = generatePrivateKey();
-  const acct = pta(pk);
+  const acct = privateKeyToAccount(pk);
   transferRecipients.push(acct.address);
   transferAmounts.push(per);
 }
@@ -90,16 +106,6 @@ const transferHash = await walletClient.writeContract({
 });
 const transferReceipt = await publicClient.waitForTransactionReceipt({ hash: transferHash });
 console.log(`batchTransfer ${N} recipients: gasUsed=${transferReceipt.gasUsed}  per-recipient=${(Number(transferReceipt.gasUsed) / N).toFixed(0)}`);
-
-// 5-recipient batches.
-const smallRecipients = recipients.slice(0, 5);
-const smallAmounts = amounts.slice(0, 5);
-const smallHash = await walletClient.writeContract({
-  address: token, abi: artifact.abi, functionName: 'batchPayReward',
-  args: [smallRecipients, smallAmounts],
-});
-const smallReceipt = await publicClient.waitForTransactionReceipt({ hash: smallHash });
-console.log(`batchPayReward 5 recipients: gasUsed=${smallReceipt.gasUsed}`);
 
 await stop();
 process.exit(0);

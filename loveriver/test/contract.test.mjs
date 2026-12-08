@@ -9,9 +9,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createPublicClient, createWalletClient, defineChain, http, isAddress } from 'viem';
+import { createPublicClient, createWalletClient, defineChain, http, isAddress, parseEventLogs } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { chainAccount, startChain } from '../../test/local-chain.mjs';
+import { FEE_NUMERATOR as FEE_NUM, FEE_DENOMINATOR as FEE_DEN, feeFor as feeOf, netOf } from '../scripts/fee.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const artifactPath = join(root, 'build', 'LoverRiver.json');
@@ -98,6 +99,15 @@ const decimals = await publicClient.readContract({ address: token, abi: artifact
 check('mint-on-demand: name/symbol/decimals', name === 'loveriver' && symbol === 'LOVER' && decimals === 18);
 const owner = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'owner' });
 check('mint-on-demand: owner is treasury', owner.toLowerCase() === treasury.toLowerCase());
+const initialFeeWallet = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'feeWallet' });
+check('fee: fee wallet defaults to treasury', initialFeeWallet.toLowerCase() === treasury.toLowerCase());
+const onChainFeeNum = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'FEE_NUMERATOR' });
+const onChainFeeDen = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'FEE_DENOMINATOR' });
+check('fee: constants are 66.6666 bps', onChainFeeNum === FEE_NUM && onChainFeeDen === FEE_DEN);
+const feeForOne = await publicClient.readContract({
+  address: token, abi: artifact.abi, functionName: 'feeFor', args: [10n ** 18n],
+});
+check('fee: feeFor(1 LOVER)', feeForOne === feeOf(10n ** 18n));
 
 // Constructor rejects zero treasury.
 await expectRevert('constructor rejects zero treasury', async () => treasuryWallet.deployContract({
@@ -123,6 +133,8 @@ const mint2 = await treasuryWallet.writeContract({
 await publicClient.waitForTransactionReceipt({ hash: mint2 });
 const supply2 = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'totalSupply' });
 check('mint: unlimited (second mint succeeds)', supply2 === mintAmount * 2n);
+const aliceAfterMint = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [alice] });
+check('mint: fee deducted from a third-party recipient', aliceAfterMint === netOf(mintAmount));
 
 // mint to zero address reverts.
 await expectRevert('mint to zero address reverts', async () => treasuryWallet.writeContract({
@@ -169,7 +181,12 @@ const rewardHash = await treasuryWallet.writeContract({
 const rewardReceipt = await publicClient.waitForTransactionReceipt({ hash: rewardHash });
 check('payReward: receipt success', rewardReceipt.status === 'success');
 const bobBal = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [bob] });
-check('payReward: recipient balance', bobBal === reward);
+check('payReward: recipient balance is net of fee', bobBal === netOf(reward));
+const rewardEvents = parseEventLogs({ abi: artifact.abi, eventName: 'RewardPaid', logs: rewardReceipt.logs });
+check(
+  'payReward: event reports the net amount',
+  rewardEvents.length === 1 && rewardEvents[0].args.amount === netOf(reward),
+);
 // non-owner cannot payReward.
 await expectRevert('non-owner cannot payReward', async () => aliceWallet.writeContract({
   address: token, abi: artifact.abi, functionName: 'payReward', args: [alice, reward],
@@ -188,7 +205,14 @@ const batchRewardHash = await treasuryWallet.writeContract({
 const batchRewardReceipt = await publicClient.waitForTransactionReceipt({ hash: batchRewardHash });
 check('batchPayReward: receipt success', batchRewardReceipt.status === 'success');
 const carolBal = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [carol] });
-check('batchPayReward: recipients paid', carolBal === bReward);
+check('batchPayReward: recipients paid net of fee', carolBal === netOf(bReward));
+const batchRewardEvents = parseEventLogs({ abi: artifact.abi, eventName: 'RewardPaid', logs: batchRewardReceipt.logs });
+check(
+  'batchPayReward: events report the net amounts',
+  batchRewardEvents.length === 2 && batchRewardEvents.every((event) => event.args.amount === netOf(bReward)),
+);
+const supplyAfterRewards = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'totalSupply' });
+check('fee: supply counts the gross minted amount', supplyAfterRewards === mintAmount * 2n + reward + bReward * 2n);
 // non-owner cannot batchPayReward.
 await expectRevert('non-owner cannot batchPayReward', async () => aliceWallet.writeContract({
   address: token, abi: artifact.abi, functionName: 'batchPayReward',
@@ -213,9 +237,17 @@ const opHash = await treasuryWallet.writeContract({
 });
 const opReceipt = await publicClient.waitForTransactionReceipt({ hash: opHash });
 check('operatorTransfer: receipt success', opReceipt.status === 'success');
+const opEvents = parseEventLogs({ abi: artifact.abi, eventName: 'OperatorTransfer', logs: opReceipt.logs });
+check(
+  'operatorTransfer: event reports the net amount',
+  opEvents.length === 1 && opEvents[0].args.amount === netOf(opAmt),
+);
 const aliceAfterOp = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [alice] });
 const bobAfterOp = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [bob] });
-check('operatorTransfer: balances moved', aliceAfterOp === mintAmount + bReward - opAmt && bobAfterOp === reward + opAmt);
+check(
+  'operatorTransfer: balances moved minus fee',
+  aliceAfterOp === netOf(mintAmount) + netOf(bReward) - opAmt && bobAfterOp === netOf(reward) + netOf(opAmt),
+);
 // non-owner cannot operatorTransfer.
 await expectRevert('non-owner cannot operatorTransfer', async () => aliceWallet.writeContract({
   address: token, abi: artifact.abi, functionName: 'operatorTransfer', args: [alice, bob, opAmt],
@@ -233,7 +265,10 @@ const tHash = await treasuryWallet.writeContract({
 const tReceipt = await publicClient.waitForTransactionReceipt({ hash: tHash });
 check('transfer: receipt success', tReceipt.status === 'success');
 const aliceAfterT = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [alice] });
-check('transfer: recipient balance increased', aliceAfterT === mintAmount + bReward - opAmt + tAmt);
+check(
+  'transfer: recipient balance increased minus fee',
+  aliceAfterT === netOf(mintAmount) + netOf(bReward) - opAmt + netOf(tAmt),
+);
 // transfer to zero address reverts.
 await expectRevert('transfer to zero address reverts', async () => treasuryWallet.writeContract({
   address: token, abi: artifact.abi, functionName: 'transfer', args: ['0x0000000000000000000000000000000000000000', tAmt],
@@ -249,7 +284,7 @@ const batchReceipt = await publicClient.waitForTransactionReceipt({ hash: batchH
 check('batchTransfer: receipt success', batchReceipt.status === 'success');
 const bobBefore = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [bob] });
 // bob gained bAmount
-check('batchTransfer: recipients paid', bobBefore === reward + opAmt + bAmount);
+check('batchTransfer: recipients paid minus fee', bobBefore === netOf(reward) + netOf(opAmt) + netOf(bAmount));
 
 // 8. batchTransfer atomicity: zero recipient reverts whole batch.
 const beforeBob = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [bob] });
@@ -267,6 +302,61 @@ await expectRevert('batchTransfer length mismatch reverts', async () => treasury
   address: token, abi: artifact.abi, functionName: 'batchTransfer',
   args: [[bob, carol], [bAmount]],
 }));
+
+// 9b. transferFrom charges the fee and spends the gross allowance.
+const allowance = 3n * 10n ** 18n;
+const approveHash = await treasuryWallet.writeContract({
+  address: token, abi: artifact.abi, functionName: 'approve', args: [alice, allowance],
+});
+await publicClient.waitForTransactionReceipt({ hash: approveHash });
+const bobBeforeTransferFrom = await publicClient.readContract({
+  address: token, abi: artifact.abi, functionName: 'balanceOf', args: [bob],
+});
+const transferFromHash = await aliceWallet.writeContract({
+  address: token, abi: artifact.abi, functionName: 'transferFrom', args: [treasury, bob, allowance],
+});
+const transferFromReceipt = await publicClient.waitForTransactionReceipt({ hash: transferFromHash });
+check('transferFrom: receipt success', transferFromReceipt.status === 'success');
+const bobAfterTransferFrom = await publicClient.readContract({
+  address: token, abi: artifact.abi, functionName: 'balanceOf', args: [bob],
+});
+check(
+  'transferFrom: recipient receives the net',
+  bobAfterTransferFrom === bobBeforeTransferFrom + netOf(allowance),
+);
+const allowanceLeft = await publicClient.readContract({
+  address: token, abi: artifact.abi, functionName: 'allowance', args: [treasury, alice],
+});
+check('transferFrom: allowance spends the gross amount', allowanceLeft === 0n);
+
+// 10. Fee wallet is owner-controlled, and fees follow it.
+await expectRevert('non-owner cannot set fee wallet', async () => aliceWallet.writeContract({
+  address: token, abi: artifact.abi, functionName: 'setFeeWallet', args: [alice],
+}));
+await expectRevert('fee wallet cannot be the zero address', async () => treasuryWallet.writeContract({
+  address: token, abi: artifact.abi, functionName: 'setFeeWallet', args: ['0x0000000000000000000000000000000000000000'],
+}));
+await expectRevert('fee wallet cannot be the token', async () => treasuryWallet.writeContract({
+  address: token, abi: artifact.abi, functionName: 'setFeeWallet', args: [token],
+}));
+const setFeeHash = await treasuryWallet.writeContract({
+  address: token, abi: artifact.abi, functionName: 'setFeeWallet', args: [carol],
+});
+const setFeeReceipt = await publicClient.waitForTransactionReceipt({ hash: setFeeHash });
+check('setFeeWallet: receipt success', setFeeReceipt.status === 'success');
+const feeWalletAfter = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'feeWallet' });
+check('setFeeWallet: fee wallet updated', feeWalletAfter.toLowerCase() === carol.toLowerCase());
+const carolBeforeFee = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [carol] });
+const aliceBeforeFee = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [alice] });
+const feeTransfer = 10n ** 18n;
+const feeTransferHash = await treasuryWallet.writeContract({
+  address: token, abi: artifact.abi, functionName: 'transfer', args: [alice, feeTransfer],
+});
+await publicClient.waitForTransactionReceipt({ hash: feeTransferHash });
+const carolAfterFee = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [carol] });
+const aliceAfterFee = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [alice] });
+check('fee: transfer fee goes to the active fee wallet', carolAfterFee === carolBeforeFee + feeOf(feeTransfer));
+check('fee: transfer recipient receives the net', aliceAfterFee === aliceBeforeFee + netOf(feeTransfer));
 
 await stop();
 

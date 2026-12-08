@@ -8,6 +8,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { flag, loadEnv } from './env.mjs';
+import { FEE_DENOMINATOR, FEE_NUMERATOR } from './fee.mjs';
 import { loadPrivateKey } from './treasury.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -63,7 +64,8 @@ console.log(`token     ${token.name} (${token.symbol}), ${token.decimals} decima
 console.log(`supply    mint-on-demand (starts at 0; cap = ${cap === 0n ? 'none (unlimited)' : cap})`);
 console.log(`chain     ${chain.name} (${chain.id})`);
 console.log(`deployer  ${account ? account.address : '(set TREASURY_PRIVATE_KEY to deploy)'}`);
-console.log(`treasury  ${treasury ?? '(the deployer)'} (receives the whole supply)`);
+console.log(`treasury  ${treasury ?? '(the deployer)'} (owner; default fee wallet)`);
+console.log(`fee       ${FEE_NUMERATOR}/${FEE_DENOMINATOR} (66.6666 bps) -> treasury until the owner sets another wallet`);
 
 if (!live) {
   console.log('\ndry run: nothing signed or sent. add --live to deploy.');
@@ -109,13 +111,16 @@ const address = receipt.contractAddress;
 const read = (functionName, args = []) =>
   publicClient.readContract({ address, abi: artifact.abi, functionName, args });
 
-const [name, symbol, decimals, onChainSupply, treasuryBalance, onChainCap] = await Promise.all([
+const [name, symbol, decimals, onChainSupply, treasuryBalance, onChainCap, onChainFeeWallet, feeNumerator, feeDenominator] = await Promise.all([
   read('name'),
   read('symbol'),
   read('decimals'),
   read('totalSupply'),
   read('balanceOf', [treasury]),
   read('CAP'),
+  read('feeWallet'),
+  read('FEE_NUMERATOR'),
+  read('FEE_DENOMINATOR'),
 ]);
 
 const ok =
@@ -124,7 +129,10 @@ const ok =
   Number(decimals) === token.decimals &&
   onChainSupply === 0n &&
   treasuryBalance === 0n &&
-  onChainCap === cap;
+  onChainCap === cap &&
+  onChainFeeWallet.toLowerCase() === treasury.toLowerCase() &&
+  feeNumerator === FEE_NUMERATOR &&
+  feeDenominator === FEE_DENOMINATOR;
 if (!ok) {
   console.error('deployed contract does not read back as expected', {
     name,
@@ -142,6 +150,9 @@ const record = {
   decimals: Number(decimals),
   totalSupply: onChainSupply.toString(),
   cap: onChainCap.toString(),
+  feeWallet: onChainFeeWallet,
+  feeNumerator: feeNumerator.toString(),
+  feeDenominator: feeDenominator.toString(),
   address,
   chainId: chain.id,
   treasury,
@@ -156,6 +167,7 @@ writeFileSync(join(outDir, `${chain.id}.json`), `${JSON.stringify(record, null, 
 
 console.log(`\ndeployed  ${address}`);
 console.log(`verified  name=${name} symbol=${symbol} decimals=${decimals} supply=${onChainSupply} cap=${onChainCap}`);
+console.log(`fee       ${feeNumerator}/${feeDenominator} -> ${onChainFeeWallet}`);
 console.log(`treasury holds ${treasuryBalance} base units`);
 console.log(`record    deployments/${chain.id}.json`);
 if (chain.blockExplorers) {

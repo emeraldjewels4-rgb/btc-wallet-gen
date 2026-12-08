@@ -1,6 +1,6 @@
 # loveriver go-live runbook
 
-Taking `LOVER` (mint-on-demand, no fixed supply; 5 admins + 9,999 holders) from this repo to BNB Smart Chain. Testnet first, always — the contract is operator-gated (owner = treasury) with unlimited mint-on-demand, so a compromised treasury key can mint unlimited supply; a mistake on mainnet is permanent.
+Taking `LOVER` (mint-on-demand, no fixed supply; 5 admins + 9,999 holders; 66.6666 bps fee to an owner-controlled fee wallet) from this repo to BNB Smart Chain. Testnet first, always — the contract is operator-gated (owner = treasury) with unlimited mint-on-demand, so a compromised treasury key can mint unlimited supply; a mistake on mainnet is permanent.
 
 All commands run from `loveriver/`.
 
@@ -12,7 +12,7 @@ npm install
 npm run build
 ```
 
-**Check:** prints `compiled LoverRiver with solc 0.8.28…` and `runtime bytecode 2.2 KiB`.
+**Check:** prints `compiled LoverRiver with solc 0.8.28…` and `runtime bytecode 4.9 KiB`.
 
 Install the pre-push secret check once per clone. Hooks live outside the working tree (in the hooks directory git reports below), so this is opt-in and must be repeated after a fresh clone:
 
@@ -92,6 +92,16 @@ The contract takes an immutable `cap` in the constructor. `0` means unlimited (t
 - **Permanence:** the cap is `immutable`; it cannot be changed after deploy. Choose it deliberately. If you need a mutable ceiling, fork the contract to make `CAP` a storage variable guarded by a timelock instead.
 - **Verification:** `npm run verify:input` ABI-encodes both `treasury` and `cap`; BscScan Exact Match requires both.
 
+## 0d. Fees
+
+Every mint and every transfer deducts **66.6666 bps (0.666666%)** in LOVER from the gross amount. The recipient receives the net and `feeWallet` receives the fee.
+
+- **Rate:** immutable on-chain constants `FEE_NUMERATOR = 666_666` and `FEE_DENOMINATOR = 100_000_000`. There is no owner setter for the rate.
+- **Wallet:** `feeWallet` defaults to the treasury at deploy time. The owner can change it with `setFeeWallet(address)`; a non-owner call, the zero address and the token address itself all revert. Set a separate wallet **before** the first payout: changing it after distribution splits historical fees across wallets, and `audit.mjs` checks only the current fee wallet against all fees, so it will fail until the fees are reconciled.
+- **Amounts:** 6,999,999 gross → 46,666.61333334 fee → 6,953,332.38666666 net. 1,401,998 gross → 9,346.64398668 fee → 1,392,651.35601332 net. The full planned distribution accrues 466,666,199.94 in fees and pays 69,533,333,791.06 net.
+- **Audit:** `npm run audit` reads `feeWallet`, `FEE_NUMERATOR` and `FEE_DENOMINATOR`, expects each recipient's **net** balance, checks that `totalSupply` equals the gross paid, and expects the fee wallet (or treasury, when it is the fee wallet) to hold the accumulated fees.
+- **Deploy record:** `deployments/<chainId>.json` includes `feeWallet`, `feeNumerator` and `feeDenominator` so the deployment can be checked without the ABI.
+
 ## 1. Deploy to testnet (Chapel, chain 97)
 
 ```bash
@@ -105,7 +115,7 @@ BSC_RPC_URL=https://bsc-testnet-dataseed.bnbchain.org
 TREASURY_PRIVATE_KEY=0x…        # fund this address with tBNB
 ```
 
-Get tBNB from the official faucet, <https://www.bnbchain.org/en/testnet-faucet>: 0.3 tBNB per address per 24h, and the address must hold ≥0.002 BNB on mainnet as an anti-bot check. If that's a problem, the QuickNode, Chainstack or Chainlink BSC faucets don't require it. One drip covers the whole rehearsal (deploy ≈0.001 tBNB, all 10,004 recipients ≈0.013–0.026 tBNB).
+Get tBNB from the official faucet, <https://www.bnbchain.org/en/testnet-faucet>: 0.3 tBNB per address per 24h, and the address must hold ≥0.002 BNB on mainnet as an anti-bot check. If that's a problem, the QuickNode, Chainstack or Chainlink BSC faucets don't require it. One drip covers the whole rehearsal (deploy ≈0.001 tBNB, all 10,004 recipients ≈0.016–0.031 tBNB).
 
 ```bash
 npm run deploy -- --chain bsc-testnet          # dry run
@@ -203,13 +213,13 @@ npm run distribute -- --chain bsc-testnet --wallets wallets/rehearsal --rehearsa
 - the dry run prints `mode rehearsal: this set pays 58803988000000000000000000 of …` and all 10 transfers, then `add --live to send.`
 - the live run gets the treasury key (one passphrase prompt), and ends `done: 10 transfers this run, 10/10 recipients paid`
 - the rerun prints `recipients 10 (10 already sent, 0 pending)` and ends `done: 0 transfers this run, 10/10 recipients paid`
-- `npm run audit -- --chain bsc-testnet --wallets wallets/rehearsal` → `paid 10/10`, `unpaid`/`short`/`overpaid`/`unreadable` all 0, treasury 0 base units (mint-on-demand: only the paid-out supply exists), exit 0
+- `npm run audit -- --chain bsc-testnet --wallets wallets/rehearsal` → `paid 10/10`, `unpaid`/`short`/`overpaid`/`unreadable` all 0, treasury holding the accumulated fees (the fee wallet defaults to the treasury), exit 0
 
 `--rehearsal` is refused with `--chain bsc`, so it can never be used on mainnet. The rehearsal set keeps its own state file in `wallets/rehearsal/`, so it does not touch the real run's progress. Delete `wallets/rehearsal/` once the real distribution is underway.
 
 ### 3c. The real set, at real scale
 
-Admins are paid first, then holders in file order. Do the admin batch on its own so every later chunk is a clean 500 × 6,999,999:
+Admins are paid first, then holders in file order. Do the admin batch on its own so every later chunk is a clean 500 × 6,999,999 gross:
 
 ```bash
 npm run distribute -- --chain bsc-testnet --limit 5            # dry run
@@ -220,12 +230,12 @@ npm run distribute -- --chain bsc-testnet --limit 50 --live
 
 **Check:**
 - `node -e 'const fs=require("node:fs");const f=fs.readdirSync("wallets").find((n)=>n.startsWith("distribute-state.97-"));console.log(Object.keys(JSON.parse(fs.readFileSync("wallets/"+f)).sent).length)'` → 5, then 55
-- supply grows as rewards are minted: 5 admins receive 1,401,998 each, then 50 holders 6,999,999 each (treasury token balance stays 0 throughout)
-- each new admin address holds 1,401,998 and each new holder 6,999,999 on the explorer
+- supply grows as rewards are minted: 5 admins are minted 1,401,998 gross each (1,392,651.35601332 net), then 50 holders 6,999,999 gross each (6,953,332.38666666 net); the fee wallet (treasury by default) accrues the fees
+- each new admin address holds 1,392,651.35601332 and each new holder 6,953,332.38666666 on the explorer
 - treasury still has BNB for gas
 - `npm run audit -- --chain bsc-testnet` reports `paid 55/10004` with `short`, `overpaid` and `unreadable` at 0 — the rest are unpaid because the rehearsal stops at 55, so it exits 1 by design
 
-A full testnet run of all 10,004 wallets is optional — it costs ~0.013–0.026 tBNB and a couple of hours, and the small-set rehearsal above has already exercised the same code. If you want the real set on testnet too, drop `--wallets` and `--rehearsal` and run the same commands.
+A full testnet run of all 10,004 wallets is optional — it costs ~0.016–0.031 tBNB and a couple of hours, and the small-set rehearsal above has already exercised the same code. If you want the real set on testnet too, drop `--wallets` and `--rehearsal` and run the same commands.
 
 `wallets/distribute-state.<chainId>-<token>.json` records each transfer right after it confirms. The scope is in the name, so the testnet rehearsal cannot make the mainnet run read as already paid; keep the file, and rerunning the same command skips paid addresses and resumes at the next one.
 
@@ -233,15 +243,15 @@ A full testnet run of all 10,004 wallets is optional — it costs ~0.013–0.026
 
 Recipients are paid through `batchPayReward` (mint-on-demand), up to 500 per transaction, so the 10,004 recipients take 21 transactions rather than 10,004.
 
-Per transaction, re-measured on a local chain at the real amounts (1,000 LOVER per recipient, `batchPayReward`):
+Per transaction, re-measured on a local chain at the real amounts (1,401,998 admin, 6,999,999 holder, `batchPayReward`):
 
-- deploy: ~1,045,000 gas
-- 5-recipient batch: ~82,000 gas (~16,400 per recipient)
-- full 500-recipient batch: ~13,850,000 gas (~27,700 per recipient)
+- deploy: ~1,230,000 gas
+- first 5-admin batch: ~225,000 gas (~45,000 per recipient; every balance is new)
+- full 500-recipient batch: ~15,500,000 gas (~31,000 per recipient)
 
-Minting costs slightly more than a pure transfer (~13.85M vs ~12.95M for `batchTransfer`) because each recipient's balance is created rather than moved, but both sit well inside the ~30M block gas limit, which is why the batch size is capped at 500.
+Minting costs slightly more than a pure transfer (~15.50M vs ~14.60M for `batchTransfer`) because each recipient's balance is created rather than moved and every payout also moves a fee, but both sit well inside the ~30M block gas limit, which is why the batch size is capped at 500.
 
-Total for the real run: ~1.05M (deploy) + ~82k (5 admins) + 19 full batches of ~13.85M + one 499-recipient batch of ~13.82M ≈ **~278M gas**. At BSC's ~0.05–0.1 gwei that is **~0.014–0.028 BNB**, and the deploy adds a rounding error on top. Send **0.2 BNB** to the treasury anyway, so a gas-price spike or a resumed rerun cannot run dry.
+Total for the real run: ~1.23M (deploy) + ~225k (5 admins) + 19 full batches of ~15.50M + one 499-recipient batch of ~15.47M ≈ **~311M gas**. At BSC's ~0.05–0.1 gwei that is **~0.016–0.031 BNB**, and the deploy adds a rounding error on top. Send **0.2 BNB** to the treasury anyway, so a gas-price spike or a resumed rerun cannot run dry.
 
 **Check:** `https://bscscan.com/address/TREASURY` shows the BNB balance before you deploy.
 
@@ -278,12 +288,12 @@ npm run distribute -- --chain bsc --limit 500 --live
 After each chunk of 500:
 
 - state count rises by 500
-- supply grows by **3,499,999,500** (500 × 6,999,999) as rewards are minted; treasury token balance stays 0
-- one sampled holder has 6,999,999
+- supply grows by **3,499,999,500** gross (500 × 6,999,999) as rewards are minted; each holder receives 6,953,332.38666666 net and the fee wallet accrues 46,666.61333334 per holder
+- one sampled holder has 6,953,332.38666666
 
 Repeat until 10,004 recipients are paid, or drop `--limit` to run the remainder in one go — recipients are sent in batches of up to 500 per transaction, so a full run is a few dozen transactions rather than 10,004.
 
-The 500 cap is not arbitrary: a full 500-recipient `batchPayReward` measured ~13.85M gas against a ~30M block gas limit on a local chain at the real amounts, leaving ~16M of headroom for calldata and node variance. Raising it to squeeze out a transaction risks a batch that cannot fit in a block, which strands that chunk mid-run. Do not change `BATCH_SIZE` in `distribute.mjs` without re-measuring (use `scripts/measure-gas.mjs`).
+The 500 cap is not arbitrary: a full 500-recipient `batchPayReward` measured ~15.50M gas against a ~30M block gas limit on a local chain at the real amounts, leaving ~14.5M of headroom for calldata and node variance. Raising it to squeeze out a transaction risks a batch that cannot fit in a block, which strands that chunk mid-run. Do not change `BATCH_SIZE` in `distribute.mjs` without re-measuring (use `scripts/measure-gas.mjs`).
 
 If a batch reverts instead of confirming, it paid nobody — the whole batch is atomic — so the state file is untouched and the same recipients are still pending. To isolate the cause: split the pending set into smaller batches (halve the `--limit`, or edit a copy of the recipient list), rerun the smaller batch, and compare the failing subset against `npm run audit` output to find the bad address (zero address, or a recipient whose transfer would overflow). Fix or drop that address, then rerun the original batch size.
 
@@ -295,21 +305,21 @@ Confirm it from the chain rather than from the distribution run's own log:
 npm run audit -- --chain bsc
 ```
 
-**Check:** `paid 10004/10004`, `unpaid`, `short`, `overpaid` and `unreadable` all 0, treasury 0 base units, and a last line starting `confirmed:` with exit 0. Any wallet that does not match is printed by address and the command exits 1; `--batch 500` is the multicall size, `--token` and `--treasury` override the deployment record.
+**Check:** `paid 10004/10004`, `unpaid`, `short`, `overpaid` and `unreadable` all 0, treasury/fee wallet at their expected fee balances, `supply` equal to the gross paid, and a last line starting `confirmed:` with exit 0. Any wallet that does not match is printed by address and the command exits 1; `--batch 500` is the multicall size, `--token` and `--treasury` override the deployment record.
 
 The `mode` line says how it reads balances: `multicall3 at 0xcA11…` normally, or `individual balanceOf calls` on a node without multicall3 (a local dev chain, a private node) — same result, 10,004 calls instead of 21, so it takes minutes rather than seconds. A multicall that fails mid-run drops to individual calls for the rest of that run and says so.
 
 - `totalSupply` = 69,999,999,991 (the planned allocation, minted on demand during distribution)
 - Holders tab = 10,004 addresses
-- Treasury token balance = 0 (only BNB gas dust left)
+- Fee wallet (treasury unless a separate fee wallet was set) holds ~466,666,199.94 LOVER of accumulated fees; treasury holds 0 if it is not the fee wallet
 - State file has 10,004 entries
-- Spot-check three holders (6,999,999) and one admin (1,401,998)
+- Spot-check three holders (6,953,332.38666666 net) and one admin (1,392,651.35601332 net)
 - Source verified on BscScan
 
 ## If something goes wrong
 
 - **Chunk stops mid-run:** read the printed reason, then rerun the identical command. Progress is saved per transfer, so nothing is paid twice.
-- **A `batchTransfer` reverts:** no recipient in that batch was paid (the batch is atomic), so the state file is unchanged and the same recipients stay pending. Split the pending set into smaller batches, rerun, and compare the failing subset against `npm run audit` output to find the bad address (zero address, or a transfer that would overflow); fix or drop it, then return to the 500 cap. Do not raise `BATCH_SIZE` to work around it — the 500 cap is measured at ~13.85M gas against a ~30M block limit.
+- **A `batchTransfer` reverts:** no recipient in that batch was paid (the batch is atomic), so the state file is unchanged and the same recipients stay pending. Split the pending set into smaller batches, rerun, and compare the failing subset against `npm run audit` output to find the bad address (zero address, or a transfer that would overflow); fix or drop it, then return to the 500 cap. Do not raise `BATCH_SIZE` to work around it — the 500 cap is measured at ~15.50M gas against a ~30M block limit.
 - **Transaction stuck:** wait for it to confirm or replace it at the same nonce before rerunning; the script re-reads the nonce from `pending` at the start of each run.
 - **Wrong balance arithmetic:** stop and compare the state file against the explorer before sending anything else.
 - **Anything else on mainnet:** the treasury key is the operator and can mint unlimited supply; tokens already minted cannot be pulled back — this is why steps 1–3 exist and why the treasury key must be retired after launch.

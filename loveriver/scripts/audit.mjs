@@ -2,7 +2,7 @@
 // Confirms a distribution on-chain instead of trusting the run's own log: reads
 // balanceOf for every recipient, compares it with the allocation, and reports
 // unpaid, short, overpaid and unreadable wallets plus what is left in the
-// treasury. Read-only, so there is no --live switch and no key is loaded.
+// treasury and fee wallet. Read-only, so there is no --live switch and no key is loaded.
 //
 // Balances are read through multicall3 when the chain has it, and one call at a
 // time when it does not (a private node, a dev chain) or when a multicall
@@ -59,7 +59,8 @@ if (!Number.isInteger(batchSize) || batchSize < 1) {
 const { admins, holders, recipients } = readRecipients(walletDir, token, shown);
 const planned = totalOf(recipients);
 // Mint-on-demand: there is no fixed supply; the operator mints exactly what
-// is paid out, so the expected treasury remainder is supply - planned.
+// is paid out. The contract deducts its fee from each payout, so recipients
+// hold the net while the fee wallet holds the difference.
 
 const publicClient = createPublicClient({ chain, transport: http(process.env.BSC_RPC_URL || undefined) });
 const chainId = await retry('chain id', () => publicClient.getChainId());
@@ -67,6 +68,34 @@ if (chainId !== chain.id) {
   console.error(`RPC reports chain ${chainId}, expected ${chain.id}`);
   process.exit(1);
 }
+
+let feeWallet;
+try {
+  feeWallet = await retry('fee wallet', () =>
+    publicClient.readContract({ address: tokenAddress, abi: artifact.abi, functionName: 'feeWallet' }),
+  );
+} catch (error) {
+  console.error(
+    `cannot read feeWallet from ${tokenAddress}: ${error.shortMessage ?? error.message}. ` +
+      'This audit requires the fee-enabled LoverRiver contract.',
+  );
+  process.exit(1);
+}
+const [feeNumerator, feeDenominator] = await Promise.all([
+  retry('fee numerator', () =>
+    publicClient.readContract({ address: tokenAddress, abi: artifact.abi, functionName: 'FEE_NUMERATOR' }),
+  ),
+  retry('fee denominator', () =>
+    publicClient.readContract({ address: tokenAddress, abi: artifact.abi, functionName: 'FEE_DENOMINATOR' }),
+  ),
+]);
+if (feeDenominator === 0n) {
+  console.error(`fee denominator is zero on ${tokenAddress}`);
+  process.exit(1);
+}
+const feeFor = (amount) => (amount * feeNumerator) / feeDenominator;
+const netAmount = (amount) => amount - feeFor(amount);
+const netPlanned = recipients.reduce((sum, recipient) => sum + netAmount(recipient.amount), 0n);
 
 // A token address can be well-formed and still not be a contract - a typo, the
 // wrong chain, a deployment that never landed. Say so once, before reading (or
@@ -83,7 +112,10 @@ console.log(`token      ${token.name} (${token.symbol}) at ${tokenAddress}`);
 console.log(`chain      ${chain.name} (${chain.id})`);
 console.log(`wallets    ${shown(walletDir)} (${source})`);
 console.log(`recipients ${recipients.length} (${admins.addresses.length} admin, ${holders.addresses.length} holder)`);
-console.log(`expected   ${planned} base units paid out (mint-on-demand)`);
+console.log(`expected   ${planned} base units gross, ${netPlanned} net to recipients (mint-on-demand)`);
+if (feeWallet) {
+  console.log(`fee        ${feeNumerator}/${feeDenominator} -> ${feeWallet}`);
+}
 
 // multicall3 is what makes a 10,004-wallet audit 21 calls instead of 10,004.
 // Its absence is expected off the public chains, so look for the code first and
@@ -184,12 +216,34 @@ const short = [];
 const overpaid = [];
 const unreadable = [];
 let paid = 0;
+// Fees exist only for recipients that were actually paid, so a partial run does
+// not expect the whole planned fee balance in the fee wallet.
+const feesReceived = recipients.reduce((sum, recipient) => {
+  const actual = balances.get(recipient.address);
+  return actual && actual > 0n ? sum + feeFor(recipient.amount) : sum;
+}, 0n);
+const grossPaid = recipients.reduce((sum, recipient) => {
+  const actual = balances.get(recipient.address);
+  return actual && actual > 0n ? sum + recipient.amount : sum;
+}, 0n);
+// One expected balance per address. The fee wallet can itself be a recipient:
+// its balance is then its net reward plus every fee, and checking it as a
+// separate sink would report a correct distribution as overpaid.
+const feeWalletKey = feeWallet.toLowerCase();
+const treasuryKey = treasury?.toLowerCase();
+const expectedByAddress = new Map(
+  recipients.map((recipient) => [recipient.address.toLowerCase(), netAmount(recipient.amount)]),
+);
+if (expectedByAddress.has(feeWalletKey)) {
+  expectedByAddress.set(feeWalletKey, expectedByAddress.get(feeWalletKey) + feesReceived);
+}
 for (const recipient of recipients) {
   const actual = balances.get(recipient.address);
+  const expected = expectedByAddress.get(recipient.address.toLowerCase());
   if (actual === undefined) unreadable.push({ recipient, reason: failures.get(recipient.address) });
-  else if (actual === recipient.amount) paid += 1;
+  else if (actual === expected) paid += 1;
   else if (actual === 0n) unpaid.push({ recipient, actual });
-  else if (actual < recipient.amount) short.push({ recipient, actual });
+  else if (actual < expected) short.push({ recipient, actual });
   else overpaid.push({ recipient, actual });
 }
 
@@ -211,7 +265,7 @@ for (const [label, entries] of [
 ]) {
   for (const { recipient, actual } of entries.slice(0, 10)) {
     console.log(
-      `  ${label.padEnd(8)} ${recipient.group.padEnd(6)} ${recipient.address} expected ${recipient.amount} has ${actual ?? 0}`,
+      `  ${label.padEnd(8)} ${recipient.group.padEnd(6)} ${recipient.address} expected ${expectedByAddress.get(recipient.address.toLowerCase())} has ${actual ?? 0}`,
     );
   }
   if (entries.length > 10) console.log(`  ${label} ${entries.length - 10} more not shown`);
@@ -228,7 +282,18 @@ try {
   process.exit(1);
 }
 
-const expectedTreasury = supply - planned;
+const treasuryIsRecipient = Boolean(treasuryKey && expectedByAddress.has(treasuryKey));
+const feeWalletIsRecipient = expectedByAddress.has(feeWalletKey);
+const feeWalletIsTreasury = Boolean(treasuryKey && treasuryKey === feeWalletKey);
+// A recipient's exact balance is already checked by the recipient loop. Only
+// check a treasury/fee-wallet balance separately when that address is not itself
+// one of the recipients.
+const expectedTreasury = !treasuryKey || treasuryIsRecipient
+  ? undefined
+  : feeWalletIsTreasury
+    ? feesReceived
+    : 0n;
+const expectedFeeWallet = feeWalletIsTreasury || feeWalletIsRecipient ? undefined : feesReceived;
 let treasuryBalance;
 if (treasury) {
   try {
@@ -247,34 +312,70 @@ if (treasury) {
   }
 }
 
+let feeWalletBalance;
+if (expectedFeeWallet !== undefined) {
+  try {
+    feeWalletBalance = await retry('fee wallet balance', () =>
+      publicClient.readContract({
+        address: tokenAddress,
+        abi: artifact.abi,
+        functionName: 'balanceOf',
+        args: [feeWallet],
+      }),
+    );
+  } catch (error) {
+    console.error(`cannot read the fee wallet balance of ${feeWallet}: ${error.shortMessage ?? error.message}`);
+    process.exit(1);
+  }
+}
+
 console.log('');
 console.log(`read       ${recipients.length} balances in ${calls} RPC call(s)`);
-console.log(`supply     ${supply} base units (mint-on-demand)`);
+console.log(
+  `supply     ${supply} base units (mint-on-demand)${
+    supply === grossPaid ? '' : ` (expected ${grossPaid})`
+  }`,
+);
+if (feeWallet) {
+  console.log(`fees       ${feesReceived} base units matched to paid recipients (wallet ${feeWallet})`);
+}
 if (treasury) {
   const readable = `${formatUnits(treasuryBalance, token.decimals)} ${token.symbol}`;
-  console.log(
-    `treasury   ${treasury} ${treasuryBalance} base units (${readable})${
-      treasuryBalance === expectedTreasury ? '' : ` (expected ${expectedTreasury})`
-    }`,
-  );
+  const detail = expectedTreasury !== undefined && treasuryBalance !== expectedTreasury
+    ? ` (expected ${expectedTreasury})`
+    : '';
+  console.log(`treasury   ${treasury} ${treasuryBalance} base units (${readable})${detail}`);
 } else {
   console.log('treasury   unknown; pass --treasury 0x... to include the remainder');
 }
+if (expectedFeeWallet !== undefined) {
+  const readable = `${formatUnits(feeWalletBalance, token.decimals)} ${token.symbol}`;
+  const detail = feeWalletBalance !== expectedFeeWallet ? ` (expected ${expectedFeeWallet})` : '';
+  console.log(`fee wallet ${feeWallet} ${feeWalletBalance} base units (${readable})${detail}`);
+}
 
-const treasuryWrong = treasury ? treasuryBalance !== expectedTreasury : false;
-if (problems === 0 && !treasuryWrong) {
+const treasuryWrong = expectedTreasury !== undefined ? treasuryBalance !== expectedTreasury : false;
+const feeWalletWrong = expectedFeeWallet !== undefined ? feeWalletBalance !== expectedFeeWallet : false;
+const supplyWrong = supply !== grossPaid;
+if (problems === 0 && !treasuryWrong && !feeWalletWrong && !supplyWrong) {
   console.log(
-    `\nconfirmed: all ${recipients.length} recipients hold exactly their allocation${
-      treasury ? ', and the treasury holds only the undistributed remainder' : ''
+    `\nconfirmed: all ${recipients.length} recipients hold exactly their net allocation${
+      treasury ? ', and the treasury/fee wallet hold only their expected fees/remainder' : ''
     }.`,
   );
   process.exit(0);
 }
 
 const reasons = [];
-if (problems > 0) reasons.push(`${problems} wallet(s) do not match their allocation`);
+if (problems > 0) reasons.push(`${problems} wallet(s) do not match their net allocation`);
 if (treasuryWrong) {
   reasons.push(`treasury holds ${treasuryBalance} base units, expected ${expectedTreasury}`);
+}
+if (feeWalletWrong) {
+  reasons.push(`fee wallet holds ${feeWalletBalance} base units, expected ${expectedFeeWallet}`);
+}
+if (supplyWrong) {
+  reasons.push(`totalSupply is ${supply} base units, expected ${grossPaid} gross paid`);
 }
 console.error(`\naudit failed: ${reasons.join('; ')}`);
 process.exit(1);

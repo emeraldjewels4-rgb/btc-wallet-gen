@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "loveriver (LOVER): fixed-supply BEP-20 token on BNB Smart Chain, with 5 admin wallets and 9,999 holder wallets.",
+  "description": "loveriver (LOVER): mint-on-demand BEP-20 token on BNB Smart Chain with a 66.6666 bps fee, 5 admin wallets and 9,999 holder wallets.",
   "license": "MIT",
   "scripts": {
     "build": "node scripts/build.mjs",
@@ -15,7 +15,7 @@
     "audit": "node scripts/audit.mjs",
     "rehearse": "node scripts/rehearse.mjs",
     "scan:secrets": "node scripts/scan-secrets.mjs",
-    "test": "node test/contract.test.mjs",
+    "test": "node test/contract.test.mjs && node test/audit.test.mjs",
     "test:contract": "node test/contract.test.mjs"
   },
   "dependencies": {
