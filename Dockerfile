@@ -1,7 +1,7 @@
 FROM node:24-alpine
 WORKDIR /app
 COPY package.json package-lock.json install-hooks.mjs ./
-RUN npm ci
+RUN npm ci --omit=dev
 COPY . .
 # The runtime needs node and its installed modules, not npm's own bundled
 # packages, which are the high-severity findings the image scan gates on.
@@ -12,3 +12,8 @@ RUN rm -rf /usr/local/lib/node_modules/npm \
             /usr/local/bin/corepack \
             /usr/local/bin/yarn \
             /usr/local/bin/yarnpkg
+# Drop privileges for the runtime.
+RUN chown -R node:node /app
+USER node
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
+  CMD node wallet.mjs --help || exit 1
