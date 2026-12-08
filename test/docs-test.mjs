@@ -154,6 +154,28 @@ export function compareLists(actual, expected) {
   };
 }
 
+/** Turns one .dockerignore glob into a RegExp. */
+function dockerignorePatternToRegExp(pattern) {
+  let escaped = pattern.trim().replace(/[.+^${}()|[\]\\]/g, '\\$&');
+  escaped = escaped.replace(/\?/g, '[^/]');
+  escaped = escaped.replace(/\*\*\//g, '@@GLOBSTARSLASH@@');
+  escaped = escaped.replace(/\*\*/g, '.*');
+  escaped = escaped.replace(/\*/g, '[^/]*');
+  escaped = escaped.replace(/@@GLOBSTARSLASH@@/g, '(?:.*/)?');
+  return new RegExp(`^${escaped}$`);
+}
+
+/** Whether path is excluded by any .dockerignore pattern, including its parents. */
+export function isDockerIgnored(path, patterns) {
+  const regexes = patterns.map(dockerignorePatternToRegExp);
+  const parts = path.split('/');
+  for (let length = 1; length <= parts.length; length += 1) {
+    const candidate = parts.slice(0, length).join('/');
+    if (regexes.some((regex) => regex.test(candidate))) return true;
+  }
+  return false;
+}
+
 function describe(list) {
   return list.length === 0 ? 'none' : list.join(', ');
 }
@@ -246,6 +268,46 @@ function main() {
       dockerfile === recipe,
       dockerfile === recipe ? '' : 'Dockerfile and README recipe differ',
     );
+  }
+
+  console.log('\n== .dockerignore covers the Docker job’s planted files ==');
+  {
+    const dockerignore = readFileSync(join(ROOT, '.dockerignore'), 'utf8');
+    const patterns = dockerignore
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line && !line.startsWith('#'));
+    const planted = String(workflow.jobs?.['docker-image']?.env?.PLANTED_PATHS ?? '')
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    const plantedStep = (workflow.jobs?.['docker-image']?.steps ?? []).find(
+      (step) => step.name === 'None of the planted files reached the image',
+    );
+    const plantedRun = String(plantedStep?.run ?? '');
+
+    check('the Docker job declares planted paths', planted.length > 0, 'PLANTED_PATHS is empty');
+    for (const path of planted) {
+      check(`${path} is ignored by .dockerignore`, isDockerIgnored(path, patterns), `${path} is not covered by .dockerignore`);
+    }
+    check(
+      'the planted-file check loops over every planted path',
+      plantedRun.includes('for path in $PLANTED_PATHS') && plantedRun.includes('if [ -e "/app/$path" ]'),
+      'the in-container loop is missing',
+    );
+    check(
+      'the planted-file check also verifies npm ci ran',
+      plantedRun.includes('if [ ! -d /app/node_modules ]'),
+      'the node_modules assertion is missing',
+    );
+
+    for (const required of ['**/.git', '**/node_modules', '**/.env*', '**/*.wif']) {
+      check(
+        `.dockerignore contains ${required}`,
+        patterns.includes(required),
+        `${required} is missing from .dockerignore`,
+      );
+    }
   }
 
   console.log('\n== every internal anchor resolves ==');

@@ -313,6 +313,18 @@ jobs:
       - name: Build the image
         run: docker build --tag btc-wallet-gen:dockerignore-test .
 
+      # Scans the built image and fails the job on any high or critical
+      # vulnerability. Nothing is ignored: a high or critical finding, fixed or
+      # not, blocks the build.
+      - name: Scan the image for vulnerabilities
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: 'btc-wallet-gen:dockerignore-test'
+          format: 'table'
+          severity: 'HIGH,CRITICAL'
+          exit-code: '1'
+          version: 'v0.76.2'
+
       - name: None of the planted files reached the image
         run: |
           docker run --rm --env PLANTED_PATHS btc-wallet-gen:dockerignore-test sh -ec '
