@@ -23,8 +23,10 @@ Event topic0 hashes:
 
 Amount semantics:
     RewardPaid and OperatorTransfer carry the NET amount the recipient
-    receives after the 66.6666 bps LOVER fee; the fee is paid to feeWallet as
-    a separate Transfer. Consumers must treat `amount` as net, not gross.
+    receives after the LOVER fee; the fee rate is owner-adjustable (default
+    66.6666 bps, capped at 10%) and the fee is paid to feeWallet as a
+    separate Transfer. Consumers must treat `amount` as net, not gross, and
+    must not assume a fixed rate across all blocks.
 """
 import argparse
 import json
@@ -152,8 +154,9 @@ def decode_log(log):
         to_addr = None
     amount = decode_amount(log.get("data", "0x"))
     # RewardPaid and OperatorTransfer report the NET amount the recipient
-    # receives after the 66.6666 bps LOVER fee; the fee itself is minted to
-    # feeWallet as a separate Transfer. Consumers must not treat these as gross.
+    # receives after the LOVER fee (default 66.6666 bps, owner-adjustable up to
+    # 10%); the fee itself is minted to feeWallet as a separate Transfer.
+    # Consumers must not treat these as gross or assume a fixed rate.
     net_of_fee = event_name in ("RewardPaid", "OperatorTransfer")
     return {
         "tx_hash": log.get("transactionHash"),

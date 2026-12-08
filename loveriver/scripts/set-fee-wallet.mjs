@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { flag, loadEnv } from './env.mjs';
-import { FEE_DENOMINATOR, FEE_NUMERATOR } from './fee.mjs';
+import { FEE_DENOMINATOR, DEFAULT_FEE_NUMERATOR as FEE_NUMERATOR } from './fee.mjs';
 import { loadPrivateKey } from './treasury.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -81,10 +81,17 @@ const walletClient = createWalletClient({ account, chain, transport });
 
 const artifact = JSON.parse(readFileSync(join(root, 'build', 'LoverRiver.json'), 'utf8'));
 
+let onChainFeeNumerator = FEE_NUMERATOR;
+try {
+  onChainFeeNumerator = BigInt(await publicClient.readContract({ address: tokenAddress, abi: artifact.abi, functionName: 'FEE_NUMERATOR' }));
+} catch {
+  // fall back to the default rate if the chain is unreachable
+}
+
 console.log(`token     ${tokenAddress}`);
 console.log(`chain     ${chain.name} (${chain.id})`);
 console.log(`signer    ${account ? account.address : '(set TREASURY_PRIVATE_KEY to send)'}`);
-console.log(`fee       ${FEE_NUMERATOR}/${FEE_DENOMINATOR} (66.6666 bps)`);
+console.log(`fee       ${onChainFeeNumerator}/${FEE_DENOMINATOR} (${(Number(onChainFeeNumerator) / Number(FEE_DENOMINATOR) * 100).toFixed(4)} bps, read from chain)`);
 console.log(`new wallet ${newWallet}`);
 
 if (!live) {

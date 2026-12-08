@@ -96,7 +96,7 @@ The contract takes an immutable `cap` in the constructor. `0` means unlimited (t
 
 Every mint and every transfer deducts **66.6666 bps (0.666666%)** in LOVER from the gross amount. The recipient receives the net and `feeWallet` receives the fee.
 
-- **Rate:** immutable on-chain constants `FEE_NUMERATOR = 666_666` and `FEE_DENOMINATOR = 100_000_000`. There is no owner setter for the rate.
+- **Rate:** `FEE_NUMERATOR` (default 666_666) over `FEE_DENOMINATOR` (100_000_000), i.e. 66.6666 bps. The rate is now owner-adjustable via `setFeeRate(uint256)`, capped at `MAX_FEE_NUMERATOR` (10_000_000, i.e. 10%); it is no longer immutable. Off-chain tooling must read the active rate from chain (`FEE_NUMERATOR`) rather than hardcode 666_666.
 - **Wallet:** `feeWallet` defaults to the treasury at deploy time. The owner can change it with `setFeeWallet(address)`; a non-owner call, the zero address and the token address itself all revert. Set a separate wallet **before** the first payout: changing it after distribution splits historical fees across wallets, and `audit.mjs` checks only the current fee wallet against all fees, so it will fail until the fees are reconciled.
 - **Amounts:** 6,999,999 gross → 46,666.61333334 fee → 6,953,332.38666666 net. 1,401,998 gross → 9,346.64398668 fee → 1,392,651.35601332 net. The full planned distribution accrues 466,666,199.94 in fees and pays 69,533,333,791.06 net.
 - **Audit:** `npm run audit` reads `feeWallet`, `FEE_NUMERATOR` and `FEE_DENOMINATOR`, expects each recipient's **net** balance, checks that `totalSupply` equals the gross paid, and expects the fee wallet (or treasury, when it is the fee wallet) to hold the accumulated fees.
