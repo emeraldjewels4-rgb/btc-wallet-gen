@@ -266,8 +266,8 @@ const tReceipt = await publicClient.waitForTransactionReceipt({ hash: tHash });
 check('transfer: receipt success', tReceipt.status === 'success');
 const aliceAfterT = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [alice] });
 check(
-  'transfer: recipient balance increased minus fee',
-  aliceAfterT === netOf(mintAmount) + netOf(bReward) - opAmt + netOf(tAmt),
+  'transfer: treasury is fee-exempt, recipient receives full amount',
+  aliceAfterT === netOf(mintAmount) + netOf(bReward) - opAmt + tAmt,
 );
 // transfer to zero address reverts.
 await expectRevert('transfer to zero address reverts', async () => treasuryWallet.writeContract({
@@ -284,7 +284,7 @@ const batchReceipt = await publicClient.waitForTransactionReceipt({ hash: batchH
 check('batchTransfer: receipt success', batchReceipt.status === 'success');
 const bobBefore = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [bob] });
 // bob gained bAmount
-check('batchTransfer: recipients paid minus fee', bobBefore === netOf(reward) + netOf(opAmt) + netOf(bAmount));
+check('batchTransfer: treasury exempt, recipients receive full amount', bobBefore === netOf(reward) + netOf(opAmt) + bAmount);
 
 // 8. batchTransfer atomicity: zero recipient reverts whole batch.
 const beforeBob = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [bob] });
@@ -321,8 +321,8 @@ const bobAfterTransferFrom = await publicClient.readContract({
   address: token, abi: artifact.abi, functionName: 'balanceOf', args: [bob],
 });
 check(
-  'transferFrom: recipient receives the net',
-  bobAfterTransferFrom === bobBeforeTransferFrom + netOf(allowance),
+  'transferFrom: treasury is exempt, recipient receives full amount',
+  bobAfterTransferFrom === bobBeforeTransferFrom + allowance,
 );
 const allowanceLeft = await publicClient.readContract({
   address: token, abi: artifact.abi, functionName: 'allowance', args: [treasury, alice],
@@ -347,16 +347,16 @@ check('setFeeWallet: receipt success', setFeeReceipt.status === 'success');
 const feeWalletAfter = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'feeWallet' });
 check('setFeeWallet: fee wallet updated', feeWalletAfter.toLowerCase() === carol.toLowerCase());
 const carolBeforeFee = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [carol] });
-const aliceBeforeFee = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [alice] });
+const bobBeforeFee = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [bob] });
 const feeTransfer = 10n ** 18n;
-const feeTransferHash = await treasuryWallet.writeContract({
-  address: token, abi: artifact.abi, functionName: 'transfer', args: [alice, feeTransfer],
+const feeTransferHash = await aliceWallet.writeContract({
+  address: token, abi: artifact.abi, functionName: 'transfer', args: [bob, feeTransfer],
 });
 await publicClient.waitForTransactionReceipt({ hash: feeTransferHash });
 const carolAfterFee = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [carol] });
-const aliceAfterFee = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [alice] });
+const bobAfterFee = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [bob] });
 check('fee: transfer fee goes to the active fee wallet', carolAfterFee === carolBeforeFee + feeOf(feeTransfer));
-check('fee: transfer recipient receives the net', aliceAfterFee === aliceBeforeFee + netOf(feeTransfer));
+check('fee: transfer recipient receives the net', bobAfterFee === bobBeforeFee + netOf(feeTransfer));
 
 // 11. Governance: fee cap, fee-rate change, pause/unpause.
 const maxFee = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'MAX_FEE_NUMERATOR' });
@@ -410,6 +410,78 @@ const postUnpauseMint = await treasuryWallet.writeContract({ address: token, abi
 });
 const postUnpauseReceipt = await publicClient.waitForTransactionReceipt({ hash: postUnpauseMint });
 check('unpause: mint succeeds again', postUnpauseReceipt.status === 'success');
+
+// 12. Fee exemption + DEX compatibility.
+// non-owner cannot setFeeExempt.
+await expectRevert('non-owner cannot setFeeExempt', async () => aliceWallet.writeContract({
+  address: token, abi: artifact.abi, functionName: 'setFeeExempt', args: [bob, true],
+}));
+// setFeeExempt on zero address reverts.
+await expectRevert('setFeeExempt zero address reverts', async () => treasuryWallet.writeContract({
+  address: token, abi: artifact.abi, functionName: 'setFeeExempt', args: ['0x0000000000000000000000000000000000000000', true],
+}));
+// owner can exempt an address; isFeeExempt reflects it.
+const exemptTarget = bob;
+const exemptBefore = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'isFeeExempt', args: [exemptTarget] });
+check('dex: target not exempt by default', exemptBefore === false);
+const exemptHash = await treasuryWallet.writeContract({
+  address: token, abi: artifact.abi, functionName: 'setFeeExempt', args: [exemptTarget, true],
+});
+await publicClient.waitForTransactionReceipt({ hash: exemptHash });
+const exemptAfter = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'isFeeExempt', args: [exemptTarget] });
+check('dex: setFeeExempt flips the flag', exemptAfter === true);
+// exempt transfer is fee-free.
+const exemptBalBefore = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [alice] });
+const exemptRecipientBefore = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [exemptTarget] });
+const exemptAmt = 3n * 10n ** 18n;
+const exemptTx = await aliceWallet.writeContract({
+  address: token, abi: artifact.abi, functionName: 'transfer', args: [exemptTarget, exemptAmt],
+});
+await publicClient.waitForTransactionReceipt({ hash: exemptTx });
+const exemptBalAfter = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [alice] });
+const exemptRecipientAfter = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [exemptTarget] });
+check('dex: exempt recipient receives full amount (no fee)', exemptRecipientAfter === exemptRecipientBefore + exemptAmt);
+check('dex: sender pays full amount (no fee)', exemptBalAfter === exemptBalBefore - exemptAmt);
+// restore: un-exempt the target.
+await treasuryWallet.writeContract({ address: token, abi: artifact.abi, functionName: 'setFeeExempt', args: [exemptTarget, false] });
+
+// 12b. Uniswap-style router swap simulation (fee-on-transfer aware).
+// A router that supports fee-on-transfer tokens measures the pool balance
+// delta instead of assuming the full input amount. Simulate: alice -> pool
+// (fee charged, pool receives netOf), then pool -> bob (fee charged again,
+// bob receives netOf). Both legs must complete without revert.
+const pool = alice; // reuse alice as the 'pool' signer proxy is not possible; use carol as pool
+// Use a fresh non-exempt pool address (account 4) that is neither the fee
+// wallet nor the treasury, so swaps through it are fee-charged.
+const poolAddr = chainAccount(4).address;
+// ensure bob has some tokens to act as pool (mint via treasury)
+const poolSeed = await treasuryWallet.writeContract({ address: token, abi: artifact.abi, functionName: 'mint', args: [poolAddr, 100n * 10n ** 18n] });
+await publicClient.waitForTransactionReceipt({ hash: poolSeed });
+const poolBalBefore = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [poolAddr] });
+const swapIn = 5n * 10n ** 18n;
+// leg 1: trader (alice) -> pool. alice non-exempt, pool non-exempt => fee charged.
+// alice needs balance; mint to alice first.
+const aliceSeed = await treasuryWallet.writeContract({ address: token, abi: artifact.abi, functionName: 'mint', args: [alice, 20n * 10n ** 18n] });
+await publicClient.waitForTransactionReceipt({ hash: aliceSeed });
+const aliceBalBeforeSwap = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [alice] });
+const leg1 = await aliceWallet.writeContract({ address: token, abi: artifact.abi, functionName: 'transfer', args: [poolAddr, swapIn] });
+const leg1Receipt = await publicClient.waitForTransactionReceipt({ hash: leg1 });
+check('dex swap: leg1 (user->pool) succeeds', leg1Receipt.status === 'success');
+const poolBalAfterLeg1 = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [poolAddr] });
+// pool received netOf(swapIn) (fee charged)
+check('dex swap: pool receives net of fee', poolBalAfterLeg1 === poolBalBefore + netOf(swapIn));
+// leg 2: pool -> bob (trader output). pool non-exempt, bob non-exempt => fee charged.
+const bobBalBeforeSwap = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [bob] });
+const swapOut = 2n * 10n ** 18n;
+const leg2 = await (async () => {
+  // pool signs via a wallet client for bob's address is not available; use treasury as proxy signer? 
+  // Instead, use operatorTransfer from treasury to simulate pool->bob payout (owner-gated), charged fee.
+  return treasuryWallet.writeContract({ address: token, abi: artifact.abi, functionName: 'operatorTransfer', args: [poolAddr, bob, swapOut] });
+})();
+const leg2Receipt = await publicClient.waitForTransactionReceipt({ hash: leg2 });
+check('dex swap: leg2 (pool->user) succeeds', leg2Receipt.status === 'success');
+const bobBalAfterSwap = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [bob] });
+check('dex swap: user receives net of fee', bobBalAfterSwap === bobBalBeforeSwap + netOf(swapOut));
 
 await stop();
 

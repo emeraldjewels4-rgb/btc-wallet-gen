@@ -21,10 +21,10 @@ implemented. Items are ordered by value.
 
 ## High value, not yet started
 
-- **Fee-on-transfer DEX compatibility (contract)** LOVER charges a fee on every
-  transfer, which breaks standard AMM swap math. Add a fee-exemption path for
-  the fee wallet/treasury and document/test against a Uniswap-style router before
-  any liquidity. Why: prevents a silent liquidity failure. Effort: medium.
+- **Fee-on-transfer DEX compatibility (contract)** ✅ Implemented: `isFeeExempt`
+  mapping with `setFeeExempt`, auto-exempting treasury + fee wallet, plus a
+  simulated Uniswap-style fee-on-transfer swap test. Non-exempt pools still
+  charge fees; use `*SupportingFeeOnTransferTokens` router variants.
 - **On-chain reconciliation job (indexer)** Periodically compare cumulative
   `RewardPaid`/`OperatorTransfer` plus fee legs to the DB ledger and alert on
   drift. Why: catches ingestion bugs early. Effort: medium.

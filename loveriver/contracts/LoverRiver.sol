@@ -31,11 +31,18 @@ contract LoverRiver is ERC20, Ownable, Pausable {
     /// @notice Receives every fee. Owner-controlled; defaults to the treasury.
     address public feeWallet;
 
+    /// @notice Addresses exempt from the transfer fee (fee wallet, treasury,
+    ///         and any DEX pool/router the owner exempts). Exempt addresses can
+    ///         move tokens without incurring the fee, which keeps liquidity
+    ///         pools and treasury operations from being drained by fees.
+    mapping(address => bool) public isFeeExempt;
+
     /// @notice `amount` is the net LOVER the recipient received, after the fee.
     event RewardPaid(address indexed recipient, uint256 amount);
     /// @notice `amount` is the net LOVER the recipient received, after the fee.
     event OperatorTransfer(address indexed from, address indexed to, uint256 amount);
     event FeeWalletUpdated(address indexed previousWallet, address indexed newWallet);
+    event FeeExemptionUpdated(address indexed account, bool exempt);
     event FeeRateUpdated(uint256 previousNumerator, uint256 newNumerator);
     event PausedBy(address indexed account);
     event UnpausedBy(address indexed account);
@@ -44,6 +51,8 @@ contract LoverRiver is ERC20, Ownable, Pausable {
         require(treasury != address(0), "LoverRiver: treasury is the zero address");
         CAP = cap;
         feeWallet = treasury;
+        // Treasury and fee wallet are fee-exempt by default.
+        isFeeExempt[treasury] = true;
         // Mint-on-demand: supply starts at zero.
     }
 
@@ -58,13 +67,24 @@ contract LoverRiver is ERC20, Ownable, Pausable {
         return (amount * FEE_NUMERATOR) / FEE_DENOMINATOR;
     }
 
-    /// @notice Change the fee wallet. Operator only.
+    /// @notice Change the fee wallet. Operator only. The new wallet becomes
+    ///         fee-exempt and the previous one keeps its exemption.
     function setFeeWallet(address newWallet) external onlyOwner whenNotPaused {
         require(newWallet != address(0), "LoverRiver: fee wallet is the zero address");
         require(newWallet != address(this), "LoverRiver: fee wallet is the token");
         address previous = feeWallet;
         feeWallet = newWallet;
+        isFeeExempt[newWallet] = true;
         emit FeeWalletUpdated(previous, newWallet);
+    }
+
+    /// @notice Exempt (or un-exempt) an address from the transfer fee.
+    ///         Operator only. Used to whitelist DEX pools/routers and treasury
+    ///         counterparties so liquidity is not drained by fees.
+    function setFeeExempt(address account, bool exempt) external onlyOwner whenNotPaused {
+        require(account != address(0), "LoverRiver: zero address");
+        isFeeExempt[account] = exempt;
+        emit FeeExemptionUpdated(account, exempt);
     }
 
     /// @notice Change the fee rate (numerator over FEE_DENOMINATOR). Operator only.
@@ -151,10 +171,11 @@ contract LoverRiver is ERC20, Ownable, Pausable {
         return true;
     }
 
-    /// @dev Take the fee from every transfer (not mint/burn), then move the net.
+    /// @dev Take the fee from every transfer (not mint/burn), unless either
+    ///      side is fee-exempt, then move the net (or the full amount).
     function _update(address from, address to, uint256 value) internal override {
         require(!paused(), "LoverRiver: paused");
-        if (from != address(0) && to != address(0)) {
+        if (from != address(0) && to != address(0) && !isFeeExempt[from] && !isFeeExempt[to]) {
             uint256 fee = feeFor(value);
             if (fee > 0) {
                 super._update(from, feeWallet, fee);
