@@ -83,4 +83,4 @@ jobs:
         run: python3 fusion/fusec.py --solidity fusion/examples/distribute.fuse > /tmp/distribute.sol
 
       - name: Compile generated Solidity with solc
-        run: npx --yes solc@0.8.25 --bin --abi /tmp/distribute.sol
+        run: npx --yes solc@0.8.25 --bin --abi -o /tmp/solc-out /tmp/distribute.sol

@@ -8,6 +8,7 @@ Usage:
 Prints a JSON AST of the input. First step toward the compiler described in
 the "Fusion Language — Specification" doc.
 """
+import bisect
 import json
 import re
 import sys
@@ -22,33 +23,54 @@ UNITS = {"ether", "gwei", "wei", "LOVER"}
 
 
 class Token:
-    def __init__(self, kind, value, line):
+    """A lexical token with its exact source location.
+
+    ``start``/``end`` are character offsets (``end`` exclusive). ``line`` and
+    ``col`` are 1-based and point at the first character; ``end_line`` and
+    ``end_col`` point just past the last character.
+    """
+
+    def __init__(self, kind, value, start, end, line, col, end_line, end_col):
         self.kind = kind
         self.value = value
+        self.start = start
+        self.end = end
         self.line = line
+        self.col = col
+        self.end_line = end_line
+        self.end_col = end_col
 
     def __repr__(self):
-        return f"Token({self.kind}, {self.value!r}, line={self.line})"
+        return f"Token({self.kind}, {self.value!r}, line={self.line}, col={self.col})"
 
 
 def tokenize(src):
     tokens = []
-    i = 0
     n = len(src)
-    line = 1
-    pending_nl = False
+    line_starts = [0]
+    for idx, ch in enumerate(src):
+        if ch == "\n":
+            line_starts.append(idx + 1)
 
-    def emit_nl():
-        nonlocal pending_nl
-        if tokens and tokens[-1].kind != "NEWLINE" and tokens[-1].kind != "INDENT":
-            tokens.append(Token("NEWLINE", "\\n", line))
-            pending_nl = False
+    def pos(offset):
+        li = bisect.bisect_right(line_starts, offset) - 1
+        return li + 1, offset - line_starts[li] + 1
+
+    def make(kind, value, start, end):
+        line, col = pos(start)
+        end_line, end_col = pos(end)
+        tokens.append(Token(kind, value, start, end, line, col, end_line, end_col))
+
+    def emit_nl(offset):
+        if tokens and tokens[-1].kind not in ("NEWLINE", "INDENT"):
+            make("NEWLINE", "\\n", offset, offset + 1)
+
+    i = 0
 
     while i < n:
         c = src[i]
         if c == "\n":
-            emit_nl()
-            line += 1
+            emit_nl(i)
             i += 1
             continue
         if c in " \t\r":
@@ -64,12 +86,11 @@ def tokenize(src):
                 j = n
             else:
                 j += 2
-            # count newlines inside
-            line += src[i:j].count("\n")
             i = j
             continue
         if c == '"' or c == '`':
             quote = c
+            start = i
             j = i + 1
             buf = ""
             while j < n and src[j] != quote:
@@ -79,26 +100,32 @@ def tokenize(src):
                     continue
                 buf += src[j]
                 j += 1
-            i = j + 1
-            tokens.append(Token("STRING", buf, line))
+            end = min(j + 1, n)
+            i = end
+            make("STRING", buf, start, end)
             continue
         if c.isalpha() or c == "_":
+            start = i
             j = i
             while j < n and (src[j].isalnum() or src[j] == "_"):
                 j += 1
             word = src[i:j]
             # unit suffix on a preceding NUMBER?
             if word in UNITS and tokens and tokens[-1].kind == "NUMBER":
-                tokens[-1].value = tokens[-1].value + " " + word
+                prev = tokens[-1]
+                prev.value = prev.value + " " + word
+                prev.end = j
+                prev.end_line, prev.end_col = pos(j)
                 i = j
                 continue
             if word in KEYWORDS:
-                tokens.append(Token("KEYWORD", word, line))
+                make("KEYWORD", word, start, j)
             else:
-                tokens.append(Token("IDENT", word, line))
+                make("IDENT", word, start, j)
             i = j
             continue
         if c.isdigit():
+            start = i
             j = i
             # hex
             if c == "0" and i + 1 < n and src[i + 1] in "xX":
@@ -132,30 +159,43 @@ def tokenize(src):
                 if m and m.group(0) in UNITS:
                     num = num + " " + m.group(0)
                     j = k + m.end()
-            tokens.append(Token("NUMBER", num, line))
+            make("NUMBER", num, start, j)
             i = j
             continue
         # multi-char operators
+        start = i
         two = src[i:i + 2]
         three = src[i:i + 3]
         if three in ("...",):
-            tokens.append(Token("OP", three, line)); i += 3; continue
+            make("OP", three, start, start + 3); i += 3; continue
         if two in ("==", "!=", "<=", ">=", "->", "=>", "+=", "-=", "*=", "/=", "&&", "||", "++", "--", "<<", ">>"):
-            tokens.append(Token("OP", two, line)); i += 2; continue
+            make("OP", two, start, start + 2); i += 2; continue
         if c in "+-*/%<>=!&|":
-            tokens.append(Token("OP", c, line)); i += 1; continue
+            make("OP", c, start, start + 1); i += 1; continue
         if c in ".,:;()[]{}":
-            tokens.append(Token("PUNCT", c, line)); i += 1; continue
+            make("PUNCT", c, start, start + 1); i += 1; continue
         # unknown
-        tokens.append(Token("UNKNOWN", c, line)); i += 1
+        make("UNKNOWN", c, start, start + 1); i += 1
 
     if tokens and tokens[-1].kind != "NEWLINE":
-        tokens.append(Token("NEWLINE", "\\n", line))
-    tokens.append(Token("EOF", None, line))
+        make("NEWLINE", "\\n", n, n)
+    make("EOF", None, n, n)
     return tokens
 
 
 # ---------- Parser ----------
+
+class ParseError(SyntaxError):
+    """A syntax error that still exposes its source location."""
+
+    def __init__(self, message, token):
+        super().__init__(f"line {token.line}, col {token.col}: {message}")
+        self.message = message
+        self.line = token.line
+        self.col = token.col
+        self.end_line = token.end_line
+        self.end_col = token.end_col
+
 
 class Parser:
     def __init__(self, tokens):
@@ -180,8 +220,39 @@ class Parser:
     def expect(self, kind, value=None):
         t = self.peek()
         if t.kind != kind or (value is not None and t.value != value):
-            raise SyntaxError(f"line {t.line}: expected {kind} {value!r}, got {t.kind} {t.value!r}")
+            want = f"{kind} {value!r}" if value is not None else kind
+            raise ParseError(f"expected {want}, got {t.kind} {t.value!r}", t)
         return self.advance()
+
+    # ---- source spans ----
+    def _end_tok(self):
+        return self.toks[max(0, self.pos - 1)]
+
+    def _span(self, start_tok, end_tok=None):
+        if end_tok is None:
+            end_tok = self._end_tok()
+        return {
+            "start": {
+                "line": start_tok.line,
+                "col": start_tok.col,
+                "offset": start_tok.start,
+            },
+            "end": {
+                "line": end_tok.end_line,
+                "col": end_tok.end_col,
+                "offset": end_tok.end,
+            },
+        }
+
+    def _node(self, start_tok, kind, **fields):
+        node = {"kind": kind}
+        node.update(fields)
+        node["span"] = self._span(start_tok)
+        return node
+
+    def _spanned(self, start_tok, node):
+        node["span"] = self._span(start_tok)
+        return node
 
     def parse(self):
         node = {"kind": "Module", "body": []}
@@ -192,6 +263,11 @@ class Parser:
                 continue
             node["body"].append(self.parse_top())
             self.skip_nl()
+        eof = self.toks[-1]
+        node["span"] = {
+            "start": {"line": 1, "col": 1, "offset": 0},
+            "end": {"line": eof.end_line, "col": eof.end_col, "offset": eof.end},
+        }
         return node
 
     def parse_top(self):
@@ -205,7 +281,7 @@ class Parser:
         return self.parse_stmt()
 
     def parse_contract(self):
-        self.advance()  # contract
+        start = self.advance()  # contract
         name = self.expect("IDENT").value
         self.expect("PUNCT", "{")
         self.skip_nl()
@@ -219,7 +295,7 @@ class Parser:
             body.append(self.parse_decl_or_stmt())
             self.skip_nl()
         self.expect("PUNCT", "}")
-        return {"kind": "Contract", "name": name, "body": body}
+        return self._node(start, "Contract", name=name, body=body)
 
     def _is_type_start(self):
         t = self.peek()
@@ -234,13 +310,14 @@ class Parser:
         if t.kind == "KEYWORD" and t.value in ("let", "const"):
             return self.parse_let()
         if self._is_type_start():
+            start = self.peek()
             typ = self.parse_type()
             name = self.expect("IDENT").value
             value = None
             if self.peek().kind == "OP" and self.peek().value == "=":
                 self.advance()
                 value = self.parse_expr()
-            return {"kind": "LetDecl", "const": False, "name": name, "type": typ, "value": value}
+            return self._node(start, "LetDecl", const=False, name=name, type=typ, value=value)
         if t.kind == "KEYWORD" and t.value == "event":
             return self.parse_event()
         if t.kind == "KEYWORD" and t.value in ("async", "fn"):
@@ -248,6 +325,7 @@ class Parser:
         return self.parse_stmt()
 
     def parse_let(self):
+        start = self.peek()
         const = self.peek().value == "const"
         self.advance()
         name = self.expect("IDENT").value
@@ -259,15 +337,16 @@ class Parser:
         if self.peek().kind == "OP" and self.peek().value == "=":
             self.advance()
             value = self.parse_expr()
-        return {"kind": "LetDecl", "const": const, "name": name, "type": typ, "value": value}
+        return self._node(start, "LetDecl", const=const, name=name, type=typ, value=value)
 
     def parse_event(self):
-        self.advance()  # event
+        start = self.advance()  # event
         name = self.expect("IDENT").value
         params = self.parse_params()
-        return {"kind": "EventDecl", "name": name, "params": params}
+        return self._node(start, "EventDecl", name=name, params=params)
 
     def parse_fn(self):
+        start = self.peek()
         async_ = False
         if self.peek().kind == "KEYWORD" and self.peek().value == "async":
             async_ = True
@@ -291,7 +370,7 @@ class Parser:
             body.append(self.parse_decl_or_stmt())
             self.skip_nl()
         self.expect("PUNCT", "}")
-        return {"kind": "Fn", "async": async_, "name": name, "params": params, "returnType": ret, "body": body}
+        return self._node(start, "Fn", **{"async": async_, "name": name, "params": params, "returnType": ret, "body": body})
 
     def parse_params(self):
         self.expect("PUNCT", "(")
@@ -309,14 +388,16 @@ class Parser:
         return params
 
     def parse_param(self):
+        start = self.peek()
         name = self.expect("IDENT").value
         typ = None
         if self.peek().kind == "PUNCT" and self.peek().value == ":":
             self.advance()
             typ = self.parse_type()
-        return {"name": name, "type": typ}
+        return self._spanned(start, {"name": name, "type": typ})
 
     def parse_type(self):
+        start = self.peek()
         if (self.peek().kind in ("KEYWORD", "IDENT")) and self.peek().value == "mapping":
             self.advance()
             self.expect("PUNCT", "(")
@@ -324,25 +405,26 @@ class Parser:
             self.expect("OP", "=>")
             vt = self.parse_type()
             self.expect("PUNCT", ")")
-            t = {"kind": "MappingType", "key": kt, "value": vt}
+            t = self._node(start, "MappingType", key=kt, value=vt)
         else:
-            t = {"kind": "NamedType", "name": self.expect("IDENT").value}
+            name_tok = self.expect("IDENT")
+            t = self._node(name_tok, "NamedType", name=name_tok.value)
         # array suffix
         while self.peek().kind == "PUNCT" and self.peek().value == "[":
             self.advance()
             if self.peek().kind == "PUNCT" and self.peek().value == "]":
                 self.advance()
-                t = {"kind": "ArrayType", "elem": t}
+                t = self._node(start, "ArrayType", elem=t)
             else:
                 idx = self.parse_expr()
                 self.expect("PUNCT", "]")
-                t = {"kind": "ArrayType", "elem": t, "size": idx}
+                t = self._node(start, "ArrayType", elem=t, size=idx)
         return t
 
     def parse_stmt(self):
         t = self.peek()
         if t.kind == "KEYWORD" and t.value == "require":
-            self.advance()
+            start = self.advance()
             self.expect("PUNCT", "(")
             cond = self.parse_expr()
             msg = None
@@ -350,14 +432,14 @@ class Parser:
                 self.advance()
                 msg = self.parse_expr()
             self.expect("PUNCT", ")")
-            return {"kind": "Require", "cond": cond, "message": msg}
+            return self._node(start, "Require", cond=cond, message=msg)
         if t.kind == "KEYWORD" and t.value == "return":
-            self.advance()
-            if self.peek().kind in ("NEWLINE", "PUNCT") and self.peek().value in ("\n", "}"):
-                return {"kind": "Return", "value": None}
-            return {"kind": "Return", "value": self.parse_expr()}
+            start = self.advance()
+            if self.peek().kind == "NEWLINE" or (self.peek().kind == "PUNCT" and self.peek().value == "}"):
+                return self._node(start, "Return", value=None)
+            return self._node(start, "Return", value=self.parse_expr())
         if t.kind == "KEYWORD" and t.value == "for":
-            self.advance()
+            start = self.advance()
             # for i, r in enumerate(recipients)  OR  for r in items
             # parse first var
             first = self.expect("IDENT").value
@@ -380,16 +462,16 @@ class Parser:
                 body.append(self.parse_decl_or_stmt())
                 self.skip_nl()
             self.expect("PUNCT", "}")
-            return {"kind": "For", "vars": vars_, "iterable": iterable, "body": body}
+            return self._node(start, "For", vars=vars_, iterable=iterable, body=body)
         if t.kind == "KEYWORD" and t.value == "if":
             return self.parse_if()
         if t.kind == "KEYWORD" and t.value == "emit":
-            self.advance()
+            start = self.advance()
             name = self.expect("IDENT").value
             args = self.parse_call_args()
-            return {"kind": "Emit", "event": name, "args": args}
+            return self._node(start, "Emit", event=name, args=args)
         if t.kind == "KEYWORD" and t.value == "while":
-            self.advance()
+            start = self.advance()
             cond = self.parse_expr()
             self.expect("PUNCT", "{")
             self.skip_nl()
@@ -403,13 +485,14 @@ class Parser:
                 body.append(self.parse_decl_or_stmt())
                 self.skip_nl()
             self.expect("PUNCT", "}")
-            return {"kind": "While", "cond": cond, "body": body}
+            return self._node(start, "While", cond=cond, body=body)
         # expression statement (may be assignment)
+        start = self.peek()
         expr = self.parse_expr()
-        return {"kind": "ExprStmt", "expr": expr}
+        return self._node(start, "ExprStmt", expr=expr)
 
     def parse_if(self):
-        self.advance()  # if
+        start = self.advance()  # if
         cond = self.parse_expr()
         self.expect("PUNCT", "{")
         self.skip_nl()
@@ -426,7 +509,7 @@ class Parser:
         elifs = []
         else_body = None
         while self.peek().kind == "KEYWORD" and self.peek().value == "elif":
-            self.advance()
+            elif_start = self.advance()
             ec = self.parse_expr()
             self.expect("PUNCT", "{")
             self.skip_nl()
@@ -440,7 +523,7 @@ class Parser:
                 eb.append(self.parse_decl_or_stmt())
                 self.skip_nl()
             self.expect("PUNCT", "}")
-            elifs.append({"cond": ec, "body": eb})
+            elifs.append(self._spanned(elif_start, {"cond": ec, "body": eb}))
         if self.peek().kind == "KEYWORD" and self.peek().value == "else":
             self.advance()
             self.expect("PUNCT", "{")
@@ -455,97 +538,108 @@ class Parser:
                 else_body.append(self.parse_decl_or_stmt())
                 self.skip_nl()
             self.expect("PUNCT", "}")
-        return {"kind": "If", "cond": cond, "then": then_body, "elifs": elifs, "else": else_body}
+        return self._node(start, "If", **{"cond": cond, "then": then_body, "elifs": elifs, "else": else_body})
 
     # ---- expressions ----
     def parse_expr(self):
         return self.parse_assignment()
 
     def parse_assignment(self):
+        start = self.peek()
         expr = self.parse_or()
         if self.peek().kind == "OP" and self.peek().value in ("=", "+=", "-=", "*=", "/="):
             op = self.advance().value
             rhs = self.parse_assignment()
-            return {"kind": "Assign", "op": op, "target": expr, "value": rhs}
+            return self._node(start, "Assign", op=op, target=expr, value=rhs)
         return expr
 
     def parse_or(self):
+        start = self.peek()
         node = self.parse_and()
         while self.peek().kind == "OP" and self.peek().value == "||":
             self.advance()
             rhs = self.parse_and()
-            node = {"kind": "BinOp", "op": "||", "left": node, "right": rhs}
+            node = self._node(start, "BinOp", op="||", left=node, right=rhs)
         return node
 
     def parse_and(self):
+        start = self.peek()
         node = self.parse_equality()
         while self.peek().kind == "OP" and self.peek().value == "&&":
             self.advance()
             rhs = self.parse_equality()
-            node = {"kind": "BinOp", "op": "&&", "left": node, "right": rhs}
+            node = self._node(start, "BinOp", op="&&", left=node, right=rhs)
         return node
 
     def parse_equality(self):
+        start = self.peek()
         node = self.parse_relational()
         while self.peek().kind == "OP" and self.peek().value in ("==", "!="):
             op = self.advance().value
             rhs = self.parse_relational()
-            node = {"kind": "BinOp", "op": op, "left": node, "right": rhs}
+            node = self._node(start, "BinOp", op=op, left=node, right=rhs)
         return node
 
     def parse_relational(self):
+        start = self.peek()
         node = self.parse_additive()
         while self.peek().kind == "OP" and self.peek().value in ("<", ">", "<=", ">="):
             op = self.advance().value
             rhs = self.parse_additive()
-            node = {"kind": "BinOp", "op": op, "left": node, "right": rhs}
+            node = self._node(start, "BinOp", op=op, left=node, right=rhs)
         return node
 
     def parse_additive(self):
+        start = self.peek()
         node = self.parse_multiplicative()
         while self.peek().kind == "OP" and self.peek().value in ("+", "-"):
             op = self.advance().value
             rhs = self.parse_multiplicative()
-            node = {"kind": "BinOp", "op": op, "left": node, "right": rhs}
+            node = self._node(start, "BinOp", op=op, left=node, right=rhs)
         return node
 
     def parse_multiplicative(self):
+        start = self.peek()
         node = self.parse_unary()
         while self.peek().kind == "OP" and self.peek().value in ("*", "/", "%"):
             op = self.advance().value
             rhs = self.parse_unary()
-            node = {"kind": "BinOp", "op": op, "left": node, "right": rhs}
+            node = self._node(start, "BinOp", op=op, left=node, right=rhs)
         return node
 
     def parse_unary(self):
         if self.peek().kind == "OP" and self.peek().value in ("!", "-"):
+            start = self.peek()
             op = self.advance().value
             operand = self.parse_unary()
-            return {"kind": "UnaryOp", "op": op, "operand": operand}
+            return self._node(start, "UnaryOp", op=op, operand=operand)
         if self.peek().kind == "KEYWORD" and self.peek().value == "await":
-            self.advance()
+            start = self.advance()
             operand = self.parse_unary()
-            return {"kind": "Await", "expr": operand}
+            return self._node(start, "Await", expr=operand)
         return self.parse_primary()
 
     def parse_primary(self):
         t = self.peek()
         if t.kind == "NUMBER":
             self.advance()
-            return {"kind": "Number", "value": t.value}
+            return self._node(t, "Number", value=t.value)
         if t.kind == "STRING":
             self.advance()
-            return {"kind": "String", "value": t.value}
+            parts = self._template_parts(t)
+            if parts is None:
+                return self._node(t, "String", value=t.value)
+            return self._node(t, "String", value=t.value, parts=parts)
         if t.kind == "KEYWORD" and t.value in ("true", "false"):
             self.advance()
-            return {"kind": "Bool", "value": t.value == "true"}
+            return self._node(t, "Bool", value=t.value == "true")
         if t.kind == "PUNCT" and t.value == "(":
-            self.advance()
+            start = self.advance()
             e = self.parse_expr()
             self.expect("PUNCT", ")")
-            return e
+            return self._node(start, "Paren", expr=e)
         if t.kind == "PUNCT" and t.value == "[":
-            self.advance()
+            start = self.advance()
             items = []
             self.skip_nl()
             if not (self.peek().kind == "PUNCT" and self.peek().value == "]"):
@@ -557,34 +651,140 @@ class Parser:
                         break
                     items.append(self.parse_expr())
             self.expect("PUNCT", "]")
-            return {"kind": "Array", "items": items}
+            return self._node(start, "Array", items=items)
         if t.kind == "IDENT" or (t.kind == "KEYWORD" and t.value not in ("true", "false")):
             # could be keyword used as value (e.g. sum, enumerate) - treat as ident
             self.advance()
             name = t.value
+            ident = self._node(t, "Ident", name=name)
             # function call
             if self.peek().kind == "PUNCT" and self.peek().value == "(":
                 args = self.parse_call_args()
-                return {"kind": "Call", "callee": {"kind": "Ident", "name": name}, "args": args}
-            node = {"kind": "Ident", "name": name}
+                return self._node(t, "Call", callee=ident, args=args)
+            node = ident
             # member access / indexing
             while True:
                 if self.peek().kind == "PUNCT" and self.peek().value == ".":
                     self.advance()
                     member = self.expect("IDENT").value
-                    node = {"kind": "Member", "object": node, "member": member}
+                    node = self._node(t, "Member", object=node, member=member)
                     if self.peek().kind == "PUNCT" and self.peek().value == "(":
                         args = self.parse_call_args()
-                        node = {"kind": "Call", "callee": node, "args": args}
+                        node = self._node(t, "Call", callee=node, args=args)
                 elif self.peek().kind == "PUNCT" and self.peek().value == "[":
                     self.advance()
                     idx = self.parse_expr()
                     self.expect("PUNCT", "]")
-                    node = {"kind": "Index", "object": node, "index": idx}
+                    node = self._node(t, "Index", object=node, index=idx)
                 else:
                     break
             return node
-        raise SyntaxError(f"line {t.line}: unexpected token {t.kind} {t.value!r}")
+        raise ParseError(f"unexpected token {t.kind} {t.value!r}", t)
+
+    def _template_parts(self, token):
+        """Split a STRING token's `${...}` interpolations into AST nodes.
+
+        Returning ``None`` means the string has no interpolation. Each part
+        gets an absolute span: literal text is a ``StringPart`` and each
+        ``${expr}`` becomes an ``Interpolation`` wrapping a parsed expression.
+        The interpolation's tokens are shifted from snippet-relative to
+        file-relative locations before parsing.
+        """
+        raw = token.value
+        if "${" not in raw:
+            return None
+
+        line, col = token.line, token.col + 1
+        positions = []
+        for ch in raw:
+            positions.append((line, col))
+            if ch == "\n":
+                line, col = line + 1, 1
+            else:
+                col += 1
+        positions.append((line, col))
+
+        def part_span(start_i, end_i):
+            sl, sc = positions[start_i]
+            el, ec = positions[end_i]
+            return {
+                "start": {"line": sl, "col": sc, "offset": token.start + 1 + start_i},
+                "end": {"line": el, "col": ec, "offset": token.start + 1 + end_i},
+            }
+
+        def shift(tok, base_line, base_col, base_offset):
+            if tok.line == 1:
+                tok.line, tok.col = base_line, base_col + tok.col - 1
+            else:
+                tok.line, tok.col = base_line + tok.line - 1, tok.col
+            if tok.end_line == 1:
+                tok.end_line, tok.end_col = base_line, base_col + tok.end_col - 1
+            else:
+                tok.end_line, tok.end_col = base_line + tok.end_line - 1, tok.end_col
+            tok.start += base_offset
+            tok.end += base_offset
+            return tok
+
+        parts = []
+        buf = ""
+        buf_start = 0
+        i = 0
+        n = len(raw)
+        while i < n:
+            # `\${` escapes interpolation and renders a literal `${`.
+            if raw[i] == "\\" and i + 2 < n and raw[i + 1] == "$" and raw[i + 2] == "{":
+                if not buf:
+                    buf_start = i
+                buf += "${"
+                i += 3
+                continue
+            if raw[i] == "$" and i + 1 < n and raw[i + 1] == "{":
+                if buf:
+                    parts.append({"kind": "StringPart", "text": buf, "span": part_span(buf_start, i)})
+                    buf = ""
+                depth = 0
+                j = i
+                quote = None
+                while j < n:
+                    ch = raw[j]
+                    if quote:
+                        if ch == "\\":
+                            j += 2
+                            continue
+                        if ch == quote:
+                            quote = None
+                    elif ch in ('"', '`'):
+                        quote = ch
+                    elif ch == "{":
+                        depth += 1
+                    elif ch == "}":
+                        depth -= 1
+                        if depth == 0:
+                            break
+                    j += 1
+                if j >= n:
+                    raise ParseError("unterminated interpolation", token)
+                expr_src = raw[i + 2:j]
+                base_line, base_col = positions[i + 2]
+                base_offset = token.start + 1 + i + 2
+                toks = [shift(t, base_line, base_col, base_offset) for t in tokenize(expr_src)]
+                ep = Parser(toks)
+                expr_node = ep.parse_expr()
+                while ep.peek().kind == "NEWLINE":
+                    ep.advance()
+                if ep.peek().kind != "EOF":
+                    raise ParseError(f"unexpected token {ep.peek().kind} {ep.peek().value!r}", ep.peek())
+                parts.append({"kind": "Interpolation", "expr": expr_node, "span": part_span(i, j + 1)})
+                i = j + 1
+                buf_start = i
+            else:
+                if not buf:
+                    buf_start = i
+                buf += raw[i]
+                i += 1
+        if buf:
+            parts.append({"kind": "StringPart", "text": buf, "span": part_span(buf_start, n)})
+        return parts
 
     def parse_call_args(self):
         self.expect("PUNCT", "(")
@@ -602,6 +802,38 @@ class Parser:
         return args
 
 
+class Diagnostic(str):
+    """A semantic diagnostic that still knows where it came from.
+
+    The string form is ``file:line:col: error: message`` (or ``line:col: ...``
+    when no filename is supplied) so it can be printed directly, while ``line``,
+    ``col``, ``end_line``, ``end_col``, ``severity`` and ``message`` are exposed
+    for tools such as a future LSP or formatter.
+    """
+
+    def __new__(cls, message, span=None, severity="error", filename=None):
+        line = col = end_line = end_col = None
+        if isinstance(span, dict):
+            start = span.get("start") or {}
+            end = span.get("end") or {}
+            line, col = start.get("line"), start.get("col")
+            end_line, end_col = end.get("line"), end.get("col")
+        text = f"{severity}: {message}"
+        if line is not None:
+            text = f"{line}:{col}: {text}"
+        if filename:
+            text = f"{filename}:{text}" if line is not None else f"{filename}: {text}"
+        obj = super().__new__(cls, text)
+        obj.message = message
+        obj.severity = severity
+        obj.filename = filename
+        obj.line = line
+        obj.col = col
+        obj.end_line = end_line
+        obj.end_col = end_col
+        return obj
+
+
 class SemanticAnalyzer:
     """Minimal semantic pass: resolve names, validate declared types, report errors."""
 
@@ -609,8 +841,9 @@ class SemanticAnalyzer:
     BUILTIN_FUNCS = {"sum", "enumerate"}
     BUILTIN_VARS = {"msg"}
 
-    def __init__(self):
+    def __init__(self, filename=None):
         self.errors = []
+        self.filename = filename
 
     def analyze(self, ast):
         self.errors = []
@@ -625,6 +858,10 @@ class SemanticAnalyzer:
                 self._top(node, gscope)
         return self.errors
 
+    def _report(self, message, node=None):
+        span = node.get("span") if isinstance(node, dict) else None
+        self.errors.append(Diagnostic(message, span, filename=self.filename))
+
     def _scope(self, parent):
         return {"parent": parent, "symbols": {}}
 
@@ -636,9 +873,9 @@ class SemanticAnalyzer:
             s = s["parent"]
         return name in self.BUILTIN_VARS or name in self.BUILTIN_FUNCS or name in self.BUILTIN_TYPES
 
-    def _declare(self, name, scope):
+    def _declare(self, name, scope, node=None):
         if name in scope["symbols"]:
-            self.errors.append(f"redeclaration of '{name}'")
+            self._report(f"redeclaration of '{name}'", node)
         scope["symbols"][name] = True
 
     def _valid_type(self, tnode, scope):
@@ -647,7 +884,7 @@ class SemanticAnalyzer:
         kind = tnode.get("kind")
         if kind == "NamedType":
             if tnode["name"] not in self.BUILTIN_TYPES:
-                self.errors.append(f"unknown type '{tnode['name']}'")
+                self._report(f"unknown type '{tnode['name']}'", tnode)
                 return False
             return True
         if kind == "MappingType":
@@ -656,7 +893,7 @@ class SemanticAnalyzer:
             return ok
         if kind == "ArrayType":
             return self._valid_type(tnode.get("elem"), scope)
-        self.errors.append(f"invalid type node '{kind}'")
+        self._report(f"invalid type node '{kind}'", tnode)
         return False
 
     def _top(self, node, scope):
@@ -695,7 +932,7 @@ class SemanticAnalyzer:
         fscope = self._scope(parent_scope)
         for p in node.get("params", []):
             self._valid_type(p.get("type"), fscope)
-            self._declare(p["name"], fscope)
+            self._declare(p["name"], fscope, p)
         for stmt in node.get("body", []):
             self._stmt(stmt, fscope)
 
@@ -706,7 +943,7 @@ class SemanticAnalyzer:
         # Avoid redeclaration errors for names pre-registered during the
         # two-pass contract analysis (forward references).
         if node["name"] not in scope["symbols"]:
-            self._declare(node["name"], scope)
+            self._declare(node["name"], scope, node)
 
     def _stmt(self, node, scope):
         kind = node.get("kind")
@@ -751,7 +988,7 @@ class SemanticAnalyzer:
         elif kind == "ExprStmt":
             self._expr(node.get("expr"), scope)
         else:
-            self.errors.append(f"unknown statement kind '{kind}'")
+            self._report(f"unknown statement kind '{kind}'", node)
 
     def _expr(self, node, scope):
         if not isinstance(node, dict):
@@ -759,8 +996,17 @@ class SemanticAnalyzer:
         kind = node.get("kind")
         if kind == "Ident":
             if not self._lookup(node["name"], scope):
-                self.errors.append(f"undefined name '{node['name']}'")
-        elif kind in ("Number", "String", "Bool"):
+                self._report(f"undefined name '{node['name']}'", node)
+        elif kind == "String":
+            for part in node.get("parts") or []:
+                self._expr(part, scope)
+        elif kind == "StringPart":
+            pass
+        elif kind == "Interpolation":
+            self._expr(node.get("expr"), scope)
+        elif kind == "Paren":
+            self._expr(node.get("expr"), scope)
+        elif kind in ("Number", "Bool"):
             pass
         elif kind == "Array":
             for it in node.get("items", []):
@@ -784,23 +1030,23 @@ class SemanticAnalyzer:
             callee = node.get("callee")
             if isinstance(callee, str):
                 if callee not in self.BUILTIN_FUNCS and callee not in self.BUILTIN_TYPES and not self._lookup(callee, scope):
-                    self.errors.append(f"undefined function '{callee}'")
+                    self._report(f"undefined function '{callee}'", node)
                 callee = None
             if isinstance(callee, dict) and callee.get("kind") == "Ident":
                 if not self._lookup(callee["name"], scope) and callee["name"] not in self.BUILTIN_FUNCS and callee["name"] not in self.BUILTIN_TYPES:
-                    self.errors.append(f"undefined function '{callee['name']}'")
+                    self._report(f"undefined function '{callee['name']}'", callee)
             elif isinstance(callee, dict):
                 self._expr(callee, scope)
             for a in node.get("args", []):
                 self._expr(a, scope)
         else:
             if kind is not None:
-                self.errors.append(f"unknown expression kind '{kind}'")
+                self._report(f"unknown expression kind '{kind}'", node)
 
 
-def analyze(ast):
-    """Run semantic analysis on an AST; return list of error strings."""
-    return SemanticAnalyzer().analyze(ast)
+def analyze(ast, filename=None):
+    """Run semantic analysis on an AST; return a list of Diagnostics."""
+    return SemanticAnalyzer(filename=filename).analyze(ast)
 
 
 class SolidityGenerator:
@@ -861,6 +1107,8 @@ class SolidityGenerator:
         if not isinstance(node, dict):
             return None
         kind = node.get("kind")
+        if kind == "Paren":
+            return self.expr_type(node.get("expr"))
         if kind == "Number":
             return "uint256"
         if kind == "String":
@@ -920,6 +1168,8 @@ class SolidityGenerator:
         kind = node.get("kind")
         if kind in ("Number", "String", "Bool"):
             return True
+        if kind == "Paren":
+            return self._is_constant_expr(node.get("expr"))
         if kind == "UnaryOp":
             return self._is_constant_expr(node.get("operand"))
         if kind == "BinOp":
@@ -1143,7 +1393,9 @@ class SolidityGenerator:
         if kind == "Bool":
             return "true" if node.get("value") else "false"
         if kind == "String":
-            return self.gen_string(node.get("value", ""))
+            return self.gen_string_node(node)
+        if kind == "Paren":
+            return f"({self.gen_expr(node.get('expr'))})"
         if kind == "UnaryOp":
             op = node.get("op")
             operand = self.gen_expr(node.get("operand"))
@@ -1179,55 +1431,24 @@ class SolidityGenerator:
             return "/* array literal unsupported */"
         return f"/* expr {kind} */"
 
-    def gen_string(self, value):
-        # split template literal on ${...}
-        segments = []
-        buf = ""
-        i = 0
-        n = len(value)
-        while i < n:
-            if value[i] == "$" and i + 1 < n and value[i + 1] == "{":
-                if buf:
-                    segments.append(("str", buf))
-                    buf = ""
-                depth = 0
-                j = i
-                while j < n:
-                    if value[j] == "{":
-                        depth += 1
-                    elif value[j] == "}":
-                        depth -= 1
-                        if depth == 0:
-                            break
-                    j += 1
-                expr_src = value[i + 2:j]
-                toks = tokenize(expr_src)
-                p = Parser(toks)
-                expr_node = p.parse_expr()
-                segments.append(("expr", expr_node))
-                i = j + 1
+    def gen_string_node(self, node):
+        parts = node.get("parts")
+        if not parts:
+            return self.quote(node.get("value", ""))
+        if len(parts) == 1 and parts[0].get("kind") == "StringPart":
+            return self.quote(parts[0].get("text", ""))
+        pieces = []
+        for part in parts:
+            if part.get("kind") == "StringPart":
+                pieces.append(self.quote(part.get("text", "")))
             else:
-                buf += value[i]
-                i += 1
-        if buf:
-            segments.append(("str", buf))
-        if not segments:
-            return '""'
-        if len(segments) == 1 and segments[0][0] == "str":
-            return self.quote(segments[0][1])
-        parts = []
-        for typ, val in segments:
-            if typ == "str":
-                parts.append(self.quote(val))
-            else:
-                code = self.gen_expr(val)
-                t = self.expr_type(val)
-                if t == "string":
-                    parts.append(code)
+                expr = part.get("expr")
+                code = self.gen_expr(expr)
+                if self.expr_type(expr) == "string":
+                    pieces.append(code)
                 else:
-                    parts.append(f"_toString({code})")
-        return f"string(abi.encodePacked({', '.join(parts)}))"
-
+                    pieces.append(f"_toString({code})")
+        return f"string(abi.encodePacked({', '.join(pieces)}))"
 
 def generate_solidity(ast):
     return SolidityGenerator().generate(ast)
@@ -1258,12 +1479,16 @@ def main():
             print(t)
         return
     parser = Parser(toks)
-    ast = parser.parse()
+    try:
+        ast = parser.parse()
+    except ParseError as e:
+        print(f"{path}:{e.line}:{e.col}: error: {e.message}", file=sys.stderr)
+        sys.exit(1)
     if check:
-        errs = analyze(ast)
+        errs = analyze(ast, path)
         if errs:
             for e in errs:
-                print(f"error: {e}", file=sys.stderr)
+                print(e, file=sys.stderr)
             sys.exit(1)
         print("ok: no semantic errors")
         return
