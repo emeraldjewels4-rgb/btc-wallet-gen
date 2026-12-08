@@ -50,5 +50,8 @@
   },
   "devDependencies": {
     "hardhat": "^3.23.0"
+  },
+  "overrides": {
+    "zod": "^4.6.6"
   }
 }

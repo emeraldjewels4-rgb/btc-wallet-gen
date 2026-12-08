@@ -26,5 +26,9 @@
   "devDependencies": {
     "hardhat": "^3.23.0",
     "solc": "0.8.28"
+  },
+  "overrides": {
+    "zod": "^4.6.6",
+    "tmp": "^0.2.7"
   }
 }
