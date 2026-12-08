@@ -367,6 +367,9 @@ jobs:
           # shellcheck disable=SC2329
           cleanup() { docker rm -f "$container" >/dev/null 2>&1 || true; }
           trap cleanup EXIT
+          # Keep the container alive: the image has no long-running CMD (it is a
+          # CLI tool), so without this it would exit before the HEALTHCHECK could
+          # be polled.
           docker run -d --name "$container" btc-wallet-gen:runtime-test tail -f /dev/null
           for attempt in $(seq 1 30); do
             status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$container")"
