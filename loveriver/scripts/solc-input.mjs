@@ -19,7 +19,7 @@ const NODE_MODULES = resolve(ROOT, 'node_modules');
 function ozSources() {
   const sources = {};
   const seen = new Set();
-  const stack = ['@openzeppelin/contracts/token/ERC20/ERC20.sol', '@openzeppelin/contracts/access/Ownable.sol'];
+  const stack = ['@openzeppelin/contracts/token/ERC20/ERC20.sol', '@openzeppelin/contracts/access/Ownable.sol', '@openzeppelin/contracts/utils/Pausable.sol'];
   const importRe = /import\s+(?:{[^}]*}\s+from\s+)?["']([^"']+)["']/g;
 
   while (stack.length > 0) {
