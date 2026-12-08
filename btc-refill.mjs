@@ -38,8 +38,8 @@ import { checkAnchor } from './spend-anchor.mjs';
 const ECPair = ECPairFactory(ecc);
 
 const NETWORKS = {
-  mainnet: { network: bitcoin.networks.bitcoin, wif: 0x80, api: 'https://mempool.space/api' },
-  testnet: { network: bitcoin.networks.testnet, wif: 0xef, api: 'https://mempool.space/testnet/api' },
+  mainnet: { network: bitcoin.networks.bitcoin, wif: 0x80, api: 'https://bitcoin-mainnet-electrs.gateway.tatum.io' },
+  testnet: { network: bitcoin.networks.testnet, wif: 0xef, api: 'https://bitcoin-testnet-electrs.gateway.tatum.io' },
   regtest: { network: bitcoin.networks.regtest, wif: 0xef, api: null },
 };
 

@@ -31,8 +31,8 @@ const CHAINS = new Map([
 ]);
 
 const BTC_NETWORKS = {
-  mainnet: { network: bitcoin.networks.bitcoin, api: 'https://mempool.space/api' },
-  testnet: { network: bitcoin.networks.testnet, api: 'https://mempool.space/testnet/api' },
+  mainnet: { network: bitcoin.networks.bitcoin, api: 'https://bitcoin-mainnet-electrs.gateway.tatum.io' },
+  testnet: { network: bitcoin.networks.testnet, api: 'https://bitcoin-testnet-electrs.gateway.tatum.io' },
 };
 
 const AUDIT_DEFAULT = 'refill-audit.jsonl';
