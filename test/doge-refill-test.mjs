@@ -52,8 +52,13 @@ function utxoSpec(entry) {
   return { amount: entry, height: 100, spent: false };
 }
 
+function amountToSats(amount) {
+  const [whole, fraction = ''] = String(amount).split('.');
+  return BigInt(whole) * 100_000_000n + BigInt(fraction.padEnd(8, '0').slice(0, 8));
+}
+
 // UTXO values are explicit DOGE. Each output gets a height; -1 is unconfirmed.
-async function startTatum({ target = null, utxos = {}, rpc = {} } = {}) {
+async function startTatum({ target = null, utxos = {}, rpc = {}, balance = null } = {}) {
   const requests = [];
   const rpcCalls = [];
   const infoByOutpoint = new Map();
@@ -120,6 +125,21 @@ async function startTatum({ target = null, utxos = {}, rpc = {} } = {}) {
       return;
     }
 
+    if (url.pathname === '/v4/data/blockchains/balance') {
+      let raw = balance;
+      if (balance !== null && typeof balance === 'object') raw = balance[address];
+      if (raw === undefined || raw === null) {
+        const specs = (utxos[address] ?? (address === target ? [] : ['100'])).map(utxoSpec);
+        raw = specs
+          .filter((spec) => !spec.spent && spec.height >= 0)
+          .reduce((sum, spec) => sum + amountToSats(spec.amount), 0n)
+          .toString();
+      }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ balance: String(raw) }));
+      return;
+    }
+
     if (url.pathname === '/v4/data/blockchains/utxo/info') {
       const hash = url.searchParams.get('hash') ?? '';
       const index = Number(url.searchParams.get('index'));
@@ -179,7 +199,7 @@ async function startTatum({ target = null, utxos = {}, rpc = {} } = {}) {
 
 async function run(args, env) {
   const child = spawn(process.execPath, [script, ...args], {
-    env: { ...process.env, DOGEC_NOTIFIER: '', TATUM_API_KEY: API_KEY, ...env },
+    env: { ...process.env, DOGEC_NOTIFIER: '', TATUM_API_KEY: API_KEY, TATUM_BALANCE_UNIT: 'koinu', ...env },
   });
   let stdout = '';
   let stderr = '';
@@ -339,7 +359,7 @@ async function run(args, env) {
   const tatum = await startTatum({ target: coin.target });
   const result = await run(
     ['--network', 'mainnet', '--to', coin.target, '--amount', '1', '--threshold', '2', '--max-per-refill', '2', '--total-budget', '2.5', '--audit', audit],
-    { DOGEC_TREASURY_ADDRESS: coin.treasury, TATUM_DATA_API_URL: tatum.url, DOGEC_NETWORK: 'mainnet' },
+    { DOGEC_TREASURY_ADDRESS: coin.treasury, TATUM_DATA_API_URL: tatum.url, DOGEC_NETWORK: 'mainnet', TATUM_BALANCE_UNIT: '' },
   );
   await tatum.close();
   rmSync(dir, { recursive: true, force: true });
@@ -356,6 +376,7 @@ async function run(args, env) {
   assert.equal(tatum.requests[1].path, '/v4/data/utxos');
   assert.equal(tatum.requests[1].address, coin.treasury);
   assert.equal(tatum.requests[2].path, '/v4/data/blockchains/utxo/info');
+  assert.equal(tatum.requests.some((request) => request.path.includes('/balance')), false);
 }
 
 // The treasury floor check must use the confirmed UTXO total.
@@ -489,6 +510,104 @@ async function run(args, env) {
   assert.equal(tatum.state.broadcastRaw, null);
 }
 
+// A live run must refuse when the balance endpoint reports DOGE instead of
+// smallest units. Two DOGE is 2 here, not the 200000000 the UTXOs sum to.
+{
+  const coin = addresses(NETWORKS.testnet);
+  const dir = mkdtempSync(join(tmpdir(), 'doge-refill-balance-unit-test-'));
+  const audit = join(dir, 'audit.jsonl');
+  writeFileSync(audit, '');
+  const tatum = await startTatum({
+    target: coin.target,
+    utxos: { [coin.target]: ['2'], [coin.treasury]: ['50'] },
+    balance: { [coin.target]: '2' },
+  });
+  const result = await run(
+    ['--network', 'testnet', '--live', '--to', coin.target, '--amount', '10', '--threshold', '20', '--max-per-refill', '20', '--total-budget', '30', '--audit', audit],
+    {
+      DOGEC_TREASURY_ADDRESS: coin.treasury,
+      DOGEC_TREASURY_WIF: coin.treasuryWif,
+      TATUM_DATA_API_URL: tatum.url,
+      TATUM_DOGE_RPC_URL: tatum.rpcUrl,
+      DOGEC_NETWORK: 'testnet',
+    },
+  );
+  await tatum.close();
+  rmSync(dir, { recursive: true, force: true });
+  assert.equal(result.status, 3, result.stderr);
+  assert.match(result.stdout, /REFUSING: .*balance endpoint and confirmed target UTXOs disagree/);
+  assert.match(result.stdout, /endpoint 2 koinu \(2 smallest units\), UTXOs 200000000/);
+  assert.match(result.stdout, /difference 199999998/);
+  assert.equal(tatum.rpcCalls.length, 0);
+  assert.equal(tatum.state.broadcastRaw, null);
+  assert.equal(tatum.requests.some((request) => request.path === '/v4/data/utxos' && request.address === coin.treasury), false);
+}
+
+// A decimal balance cannot be compared safely with integer UTXO values.
+{
+  const coin = addresses(NETWORKS.testnet);
+  const dir = mkdtempSync(join(tmpdir(), 'doge-refill-balance-decimal-test-'));
+  const audit = join(dir, 'audit.jsonl');
+  writeFileSync(audit, '');
+  const tatum = await startTatum({
+    target: coin.target,
+    utxos: { [coin.target]: ['2'], [coin.treasury]: ['50'] },
+    balance: { [coin.target]: '2.00000000' },
+  });
+  const result = await run(
+    ['--network', 'testnet', '--live', '--to', coin.target, '--amount', '10', '--threshold', '20', '--max-per-refill', '20', '--total-budget', '30', '--audit', audit],
+    {
+      DOGEC_TREASURY_ADDRESS: coin.treasury,
+      DOGEC_TREASURY_WIF: coin.treasuryWif,
+      TATUM_DATA_API_URL: tatum.url,
+      TATUM_DOGE_RPC_URL: tatum.rpcUrl,
+      DOGEC_NETWORK: 'testnet',
+    },
+  );
+  await tatum.close();
+  rmSync(dir, { recursive: true, force: true });
+  assert.equal(result.status, 3, result.stderr);
+  assert.match(result.stdout, /REFUSING: .*whole number in koinu/);
+  assert.equal(tatum.rpcCalls.length, 0);
+  assert.equal(tatum.state.broadcastRaw, null);
+  assert.equal(tatum.requests.some((request) => request.path === '/v4/data/utxos' && request.address === coin.treasury), false);
+}
+
+// Live mode must refuse before the network when the balance unit is not set.
+{
+  const coin = addresses(NETWORKS.testnet);
+  const result = await run(
+    ['--network', 'testnet', '--live', '--to', coin.target, '--amount', '10', '--threshold', '20', '--max-per-refill', '20', '--total-budget', '30'],
+    {
+      DOGEC_TREASURY_ADDRESS: coin.treasury,
+      DOGEC_TREASURY_WIF: coin.treasuryWif,
+      TATUM_DATA_API_URL: 'http://127.0.0.1:1',
+      TATUM_DOGE_RPC_URL: 'http://127.0.0.1:1',
+      TATUM_BALANCE_UNIT: '',
+    },
+  );
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /TATUM_BALANCE_UNIT/);
+  assert.match(result.stderr, /koinu or doge/);
+}
+
+// An unknown balance unit must be refused before the network.
+{
+  const coin = addresses(NETWORKS.testnet);
+  const result = await run(
+    ['--network', 'testnet', '--live', '--to', coin.target, '--amount', '10', '--threshold', '20', '--max-per-refill', '20', '--total-budget', '30'],
+    {
+      DOGEC_TREASURY_ADDRESS: coin.treasury,
+      DOGEC_TREASURY_WIF: coin.treasuryWif,
+      TATUM_DATA_API_URL: 'http://127.0.0.1:1',
+      TATUM_DOGE_RPC_URL: 'http://127.0.0.1:1',
+      TATUM_BALANCE_UNIT: 'sats',
+    },
+  );
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /must be koinu or doge/);
+}
+
 // Live mode must refuse a rejected mempool transaction before broadcast.
 {
   const coin = addresses(NETWORKS.testnet);
@@ -554,7 +673,7 @@ async function run(args, env) {
   writeFileSync(audit, '');
   const tatum = await startTatum({
     target: coin.target,
-    utxos: { [coin.treasury]: ['50'] },
+    utxos: { [coin.target]: ['2', '1', { amount: '5', height: -1 }], [coin.treasury]: ['50'] },
     rpc: { feeRate: 0.02 },
   });
   const result = await run(
@@ -570,7 +689,14 @@ async function run(args, env) {
   await tatum.close();
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /mode LIVE/);
+  assert.match(result.stdout, /balance endpoint matches 3\.00000000 DOGE in confirmed UTXOs/);
   assert.match(result.stdout, /broadcast [0-9a-f]{64}/);
+  const balanceRequest = tatum.requests.find((request) => request.path === '/v4/data/blockchains/balance');
+  assert.ok(balanceRequest, 'balance endpoint was not checked');
+  assert.equal(balanceRequest.address, coin.target);
+  assert.equal(balanceRequest.chain, 'doge-testnet');
+  const treasuryUtxosIndex = tatum.requests.findIndex((request) => request.path === '/v4/data/utxos' && request.address === coin.treasury);
+  assert.ok(tatum.requests.indexOf(balanceRequest) < treasuryUtxosIndex, 'balance check must run before treasury selection');
   assert.deepEqual(tatum.rpcCalls.map((call) => call.method), [
     'estimatesmartfee',
     'testmempoolaccept',
@@ -607,9 +733,41 @@ async function run(args, env) {
   assert.equal(entries[0].from, coin.treasury);
   assert.equal(entries[0].to, coin.target);
   assert.equal(entries[0].amountSats, '1000000000');
+  assert.equal(entries[0].balanceUnit, 'koinu');
   assert.equal(entries[0].txid, tx.getId());
   assert.equal(entries[0].status, 'submitted');
   rmSync(dir, { recursive: true, force: true });
+}
+
+// DOGE unit mode must read an integer DOGE balance as DOGE, not koinu.
+{
+  const coin = addresses(NETWORKS.testnet);
+  const dir = mkdtempSync(join(tmpdir(), 'doge-refill-balance-doge-test-'));
+  const audit = join(dir, 'audit.jsonl');
+  writeFileSync(audit, '');
+  const tatum = await startTatum({
+    target: coin.target,
+    utxos: { [coin.target]: ['2'], [coin.treasury]: ['50'] },
+    balance: { [coin.target]: '2' },
+    rpc: { feeRate: 0.02 },
+  });
+  const result = await run(
+    ['--network', 'testnet', '--live', '--to', coin.target, '--amount', '10', '--threshold', '20', '--max-per-refill', '20', '--total-budget', '30', '--audit', audit],
+    {
+      DOGEC_TREASURY_ADDRESS: coin.treasury,
+      DOGEC_TREASURY_WIF: coin.treasuryWif,
+      TATUM_DATA_API_URL: tatum.url,
+      TATUM_DOGE_RPC_URL: tatum.rpcUrl,
+      DOGEC_NETWORK: 'testnet',
+      TATUM_BALANCE_UNIT: 'doge',
+    },
+  );
+  await tatum.close();
+  rmSync(dir, { recursive: true, force: true });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /balance endpoint matches 2\.00000000 DOGE in confirmed UTXOs \(doge balance\)/);
+  assert.match(result.stdout, /broadcast [0-9a-f]{64}/);
+  assert.ok(tatum.state.broadcastRaw);
 }
 
 // Live mode must require the treasury WIF before it touches the network.

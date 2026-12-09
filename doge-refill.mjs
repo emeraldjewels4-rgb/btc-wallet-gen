@@ -8,11 +8,14 @@
  *
  * Safety model:
  *   - DRY RUN by default: nothing is signed or broadcast without --live.
- *   - --live requires explicit caps (--max-per-refill and --total-budget) and
- *     a compressed P2PKH treasury WIF in DOGEC_TREASURY_WIF.
+ *   - --live requires explicit caps (--max-per-refill and --total-budget),
+ *     a compressed P2PKH treasury WIF in DOGEC_TREASURY_WIF, and a confirmed
+ *     Tatum balance unit in TATUM_BALANCE_UNIT (koinu or doge).
  *   - Refuses on cap/budget breach, insufficient UTXOs, an address that is
  *     invalid for the selected network, a WIF for the wrong network, an
  *     uncompressed WIF, or a send to the treasury itself.
+ *   - Before a live refill, cross-checks Tatum's balance endpoint against the
+ *     confirmed target UTXOs; a unit mismatch stops the run before signing.
  *   - Every signature is verified locally against the input script before the
  *     transaction is broadcast. The node also receives testmempoolaccept
  *     before sendrawtransaction.
@@ -72,6 +75,7 @@ const RULE_LABELS = {
   ledger: 'audit ledger',
   'treasury-low': 'treasury balance',
   'audit-mismatch': 'spend anchor vs audit log',
+  'unit-mismatch': 'balance unit cross-check',
 };
 
 // Tatum public Data API. The gateway needs an API key on every request.
@@ -172,6 +176,35 @@ async function getUtxos(address, networkName) {
     utxos.push({ txHash, index, value });
   }
   return utxos;
+}
+
+// The Tatum balance endpoint's unit is not explicit in the public docs. Live
+// mode requires TATUM_BALANCE_UNIT=koinu or doge, and this parser follows that
+// confirmed unit. The UTXO list values are DOGE, so every balance is converted
+// to smallest units before comparison. No unit is guessed from the value.
+async function getBalance(address, networkName) {
+  const chain = TATUM_CHAINS[networkName];
+  if (!chain) throw new Error(`Tatum's balance API does not support ${networkName}; use mainnet or testnet`);
+  const data = await tatumGet('/v4/data/blockchains/balance', { chain, address });
+  if (data === null || typeof data !== 'object' || data.balance === undefined || data.balance === null) {
+    throw new Error('Tatum returned an invalid balance');
+  }
+  return String(data.balance).trim();
+}
+
+function parseTatumBalance(raw, unit) {
+  if (unit === 'koinu') {
+    if (!/^\d+$/.test(raw)) return { error: 'expected a whole number in koinu' };
+    return { sats: BigInt(raw), display: `${raw} koinu` };
+  }
+  if (unit === 'doge') {
+    try {
+      return { sats: dogeToSats(raw, 'Tatum balance'), display: `${raw} DOGE` };
+    } catch {
+      return { error: 'expected a DOGE amount with up to 8 decimal places' };
+    }
+  }
+  throw new Error(`unsupported Tatum balance unit "${unit}"`);
 }
 
 // Tatum's UTXO list has no height or confirmation field. Check each output
@@ -437,15 +470,17 @@ function readSpent(auditPath, networkName) {
 // — main tick —————————————————————————————————————————————————
 async function tick(ctx) {
   const { to, amount, threshold, maxPerRefill, totalBudget, auditPath,
-          minTreasury, notifier, treasuryAddress, treasury, networkName, network } = ctx;
+          minTreasury, notifier, treasuryAddress, treasury, networkName, network,
+          balanceUnit } = ctx;
 
   // 1. Ledger: read the real spent total for this network.
   const ledger = readSpent(auditPath, networkName);
   const spent = ledger.spent;
 
-  // 2. Check the target's confirmed UTXOs through Tatum's Data API. Values
-  // are explicit DOGE, so no balance-unit guess is needed. A zero threshold
-  // can never trigger a refill, so skip the API call.
+  // 2. Check the target's confirmed UTXOs through Tatum's Data API. Threshold
+  // values are explicit DOGE. Live mode later cross-checks the balance
+  // endpoint against this confirmed total. A zero threshold can never trigger
+  // a refill, so skip the API call.
   if (threshold === 0n) {
     log(`${networkName}: threshold is 0; target balance does not need a refill`);
     return 'idle';
@@ -494,8 +529,39 @@ async function tick(ctx) {
     }
   }
 
-  // 4. Read confirmed treasury UTXOs once. They feed both the low-treasury
-  // alert and input selection, so no balance endpoint is needed.
+  // 4. Live safety gate: Tatum's balance endpoint must agree with the
+  // confirmed target UTXOs. The parser follows the configured unit; no unit is
+  // assumed. A decimal, invalid, or mismatched value stops the run before
+  // inputs are selected or a transaction is signed. A confirmation between the
+  // two reads can make this refuse; a refusal is safe, so it does not retry.
+  if (!ctx.dryRun) {
+    const rawBalance = await getBalance(to, networkName);
+    const parsedBalance = parseTatumBalance(rawBalance, balanceUnit);
+    if (parsedBalance.error) {
+      return refuse(
+        ctx,
+        'unit-mismatch',
+        `Tatum's balance endpoint returned "${rawBalance || '(empty)'}" for ${to}; ${parsedBalance.error}`,
+        `balance endpoint ${rawBalance || '(empty)'} (${balanceUnit}) | confirmed UTXO sum ${targetBalance} (smallest units; 1 DOGE = 100000000)`,
+      );
+    }
+    const endpointBalance = parsedBalance.sats;
+    if (endpointBalance !== targetBalance) {
+      const difference = endpointBalance > targetBalance
+        ? endpointBalance - targetBalance
+        : targetBalance - endpointBalance;
+      return refuse(
+        ctx,
+        'unit-mismatch',
+        `Tatum's balance endpoint and confirmed target UTXOs disagree for ${to}: endpoint ${parsedBalance.display} (${endpointBalance} smallest units), UTXOs ${targetBalance}`,
+        `balance endpoint ${parsedBalance.display} (${endpointBalance} smallest units) | confirmed UTXO sum ${targetBalance} | difference ${difference} (smallest units; 1 DOGE = 100000000)`,
+      );
+    }
+    log(`target ${to}: balance endpoint matches ${satsToDoge(targetBalance)} DOGE in confirmed UTXOs (${balanceUnit} balance)`);
+  }
+
+  // 5. Read confirmed treasury UTXOs once. They feed both the low-treasury
+  // alert and input selection, so no balance endpoint is needed for treasury.
   const treasuryScan = await getConfirmedUtxos(treasuryAddress, networkName);
   if (treasuryScan.unconfirmed > 0) {
     log(`treasury ${treasuryAddress}: ignoring ${treasuryScan.unconfirmed} unconfirmed UTXO(s)`);
@@ -511,8 +577,8 @@ async function tick(ctx) {
        `mode ${ctx.dryRun ? 'DRY RUN' : 'LIVE'} | severity medium`].join('\n'));
   }
 
-  // 5. Select inputs. Dry run uses a pinned or default fee rate; live mode
-  // asks the node after the ledger and cap checks have passed.
+  // 6. Select inputs. Dry run uses a pinned or default fee rate; live mode
+  // asks the node after the ledger, cap, and balance-unit checks have passed.
   const feeRate = await resolveFeeRate(ctx);
   const dustUtxos = treasuryUtxos.filter((utxo) => utxo.value < DUST);
   if (dustUtxos.length > 0) {
@@ -567,7 +633,7 @@ async function tick(ctx) {
     return 'dry-run';
   }
 
-  // 6. Live: sign, verify every signature, ask the node to check the tx,
+  // 7. Live: sign, verify every signature, ask the node to check the tx,
   // then broadcast. No key material is logged or written to the audit file.
   if (!treasury.keyPair) throw new Error('live mode has no treasury signing key');
   const tx = buildSignedTransaction(planned, treasury, to, amount, network);
@@ -604,6 +670,7 @@ async function tick(ctx) {
     feeSats: planned.fee.toString(),
     feeRate: feeRate.toString(),
     inputs: planned.inputs.length,
+    balanceUnit,
     txid,
     status: 'submitted',
   }, { log });
@@ -722,6 +789,10 @@ Options:
   --live                sign and broadcast; needs caps and a treasury WIF
   -h, --help            show this help
 
+Live mode requires TATUM_BALANCE_UNIT=koinu or doge. It cross-checks Tatum's
+balance endpoint against the confirmed target UTXOs before signing. A unit
+mismatch refuses the refill.
+
 Environment:
   DOGEC_TREASURY_ADDRESS  treasury Dogecoin address (required)
   DOGEC_TREASURY_WIF      compressed P2PKH WIF for the treasury (live only)
@@ -732,6 +803,8 @@ Environment:
   TATUM_API_KEY           Tatum API key for the Data API and RPC (required)
   TATUM_DATA_API_URL      Data API base URL (default https://api.tatum.io)
   TATUM_DOGE_RPC_URL      Dogecoin RPC URL (default: Tatum mainnet/testnet gateway)
+  TATUM_BALANCE_UNIT      koinu or doge; required with --live; no default.
+                          Confirms the Tatum balance endpoint unit.
   DOGEC_NOTIFIER          Slack webhook for alerts
 
 Exit codes: 0 ok/no action, 1 usage or config error, 2 runtime error,
@@ -787,6 +860,16 @@ async function main() {
   }
   if (totalBudget !== null && amount > totalBudget) {
     fail(`--amount ${satsToDoge(amount)} DOGE is already above --total-budget ${satsToDoge(totalBudget)} DOGE`);
+  }
+
+  const balanceUnit = (process.env.TATUM_BALANCE_UNIT ?? '').trim().toLowerCase();
+  if (opts.live) {
+    if (!balanceUnit) {
+      fail('TATUM_BALANCE_UNIT is not set - live mode is disabled until the Tatum balance unit is confirmed; set it to koinu or doge');
+    }
+    if (balanceUnit !== 'koinu' && balanceUnit !== 'doge') {
+      fail(`TATUM_BALANCE_UNIT must be koinu or doge, got "${balanceUnit}"`);
+    }
   }
 
   let feeRate = null;
@@ -857,6 +940,7 @@ async function main() {
     feeRate,
     rpcUrl,
     dryRun: !opts.live,
+    balanceUnit,
     notifier,
   };
 
