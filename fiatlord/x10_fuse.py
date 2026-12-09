@@ -77,12 +77,12 @@ def _address_fault(value):
     as one let the mirror look complete when nothing had been verified.
     """
     text = str(value or "")
-    if ADDRESS.match(text):
-        return None
     if text in ("", "0x"):
         return "address is missing"
     if ZERO_PADDED.match(text):
         return f"address is zero padding ({len(text)} chars), not an address"
+    if ADDRESS.match(text):
+        return None
     return "address is not a 40-hex EVM address"
 
 
@@ -153,8 +153,11 @@ def check():
     elif not deployments:
         note(False, "build/mined.json has no deployments")
     for chain, row in sorted(deployments.items()):
-        note(ADDRESS.match(row.get("address", "")) is not None,
-             f"{chain}: address {row.get('address')}")
+        fault = _address_fault(row.get("address"))
+        if fault is not None:
+            note(False, f"{chain}: {fault}")
+        else:
+            note(True, f"{chain}: address {row.get('address')}")
         try:
             target = int(row["target"])
         except (KeyError, TypeError, ValueError):
@@ -179,8 +182,11 @@ def check():
         note(chain in deployments, f"{label}: chain is a known deployment")
         note(BARE_HASH.match(digest) is not None, f"{label}: digest is 32 bytes")
         note(BARE_HASH.match(tx) is not None, f"{label}: tx hash is 32 bytes")
-        note(ADDRESS.match(str(row.get("miner", ""))) is not None,
-             f"{label}: miner {row.get('miner')}")
+        miner_fault = _address_fault(row.get("miner"))
+        if miner_fault is not None:
+            note(False, f"{label}: {miner_fault}")
+        else:
+            note(True, f"{label}: miner {row.get('miner')}")
         note(digest not in seen_hash, f"{label}: digest not reused")
         note(tx not in seen_tx, f"{label}: tx not reused")
         seen_hash.add(digest)
