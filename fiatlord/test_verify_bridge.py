@@ -9,9 +9,16 @@ returns a fixed height. No network access is used. Covers ERC-20 Transfer and
 ERC-1155 TransferSingle, a wrong total, an on-chain mint missing from the
 record, and records with and without a deployment block.
 """
+import contextlib
+import io
+import json
+import os
 import sys
+import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -28,9 +35,9 @@ def tx_hash(number):
     return "0x" + f"{number:064x}"
 
 
-def transfer_log(tx, amount, block, sender=ZERO):
+def transfer_log(tx, amount, block, sender=ZERO, address=ADDRESS):
     return {
-        "address": ADDRESS,
+        "address": address,
         "blockNumber": hex(block),
         "transactionHash": tx,
         "topics": [vb.TRANSFER_TOPIC, sender, RECIPIENT],
@@ -217,6 +224,318 @@ class TestRedact(unittest.TestCase):
 
     def test_unparseable_url(self):
         self.assertEqual(vb.redact("not a url"), "(unparseable url)")
+
+
+def chain_receipt(tx, block=100, logs=None):
+    return {"status": "0x1", "blockNumber": hex(block), "logs": logs or []}
+
+
+class FakeChainRpc:
+    """Answer the read-only calls verify() makes, from fixed data."""
+
+    def __init__(self, chain_id=1, code="0x6000", receipts=None, logs=None, block_number=10_000):
+        self.chain_id = chain_id
+        self.code = code
+        self.receipts = receipts or {}
+        self.logs = logs or []
+        self.block_number = block_number
+        self.calls = []
+
+    def __call__(self, url, timeout, method, params):
+        self.calls.append((url, method, params))
+        if method == "eth_chainId":
+            return hex(self.chain_id)
+        if method == "eth_getCode":
+            return self.code
+        if method == "eth_getTransactionReceipt":
+            return self.receipts.get(params[0])
+        if method == "eth_getLogs":
+            query = params[0]
+            low = int(query["fromBlock"], 16)
+            high = int(query["toBlock"], 16)
+            return [log for log in self.logs if FakeRpc._matches(log, query, low, high)]
+        if method == "eth_blockNumber":
+            return hex(self.block_number)
+        raise AssertionError(f"unexpected RPC method {method}")
+
+
+class MultiRpc:
+    """Route each endpoint URL to its own FakeChainRpc."""
+
+    def __init__(self, by_url):
+        self.by_url = by_url
+        self.calls = []
+
+    def __call__(self, url, timeout, method, params):
+        self.calls.append((url, method, params))
+        return self.by_url[url](url, timeout, method, params)
+
+
+class TestVerify(unittest.TestCase):
+    def setUp(self):
+        self.original_rpc = vb.rpc
+
+    def tearDown(self):
+        vb.rpc = self.original_rpc
+
+    def test_success_returns_record_and_redacts_endpoint(self):
+        tx = tx_hash(1)
+        log = transfer_log(tx, 1000, 100)
+        fake = FakeChainRpc(receipts={tx: chain_receipt(tx, 100, [log])}, logs=[log])
+        vb.rpc = fake
+        row = {
+            "chain": "doge",
+            "chainId": 1,
+            "predicted": ADDRESS,
+            "mintedPerChain": "1000",
+            "mints": [tx],
+            "block": 90,
+        }
+        record, problems = vb.verify(
+            ADDRESS, 1, "https://user:secret@rpc.example/path?apikey=secret", 1, row, []
+        )
+        self.assertEqual(problems, [])
+        self.assertIsNotNone(record)
+        self.assertEqual(record["chain"], "doge")
+        self.assertEqual(record["chainId"], 1)
+        self.assertEqual(record["address"], ADDRESS.lower())
+        self.assertEqual(record["endpoint"], "https://rpc.example")
+        self.assertEqual(record["codeSizeBytes"], 2)
+        self.assertEqual(record["mintCount"], 1)
+        self.assertTrue(record["mintLogs"]["matches"])
+        self.assertTrue(record["record"]["checked"])
+        methods = [call[1] for call in fake.calls]
+        self.assertIn("eth_chainId", methods)
+        self.assertIn("eth_getCode", methods)
+        self.assertIn("eth_getTransactionReceipt", methods)
+
+    def test_chain_id_and_code_failures_are_reported(self):
+        fake = FakeChainRpc(chain_id=2, code="0x")
+        vb.rpc = fake
+        row = {
+            "chain": "doge",
+            "chainId": 1,
+            "predicted": ADDRESS,
+            "mintedPerChain": "0",
+            "mints": [],
+            "block": 90,
+        }
+        record, problems = vb.verify(ADDRESS, 1, "http://rpc.example", 1, row, [])
+        self.assertIsNone(record)
+        message = " ".join(problems)
+        self.assertIn("chain id: endpoint reports 2, expected 1", message)
+        self.assertIn("deployment: no contract code", message)
+
+    def test_rpc_error_is_reported(self):
+        class FailingRpc:
+            def __call__(self, url, timeout, method, params):
+                raise vb.RpcError("boom")
+
+        vb.rpc = FailingRpc()
+        record, problems = vb.verify(ADDRESS, 1, "http://rpc.example", 1, None, [])
+        self.assertIsNone(record)
+        self.assertIn("chain id: boom", " ".join(problems))
+
+    def test_missing_receipt_is_reported(self):
+        tx = tx_hash(2)
+        fake = FakeChainRpc()
+        vb.rpc = fake
+        row = {
+            "chain": "doge",
+            "chainId": 1,
+            "predicted": ADDRESS,
+            "mintedPerChain": "1000",
+            "mints": [tx],
+            "block": 90,
+        }
+        record, problems = vb.verify(ADDRESS, 1, "http://rpc.example", 1, row, [])
+        self.assertIsNone(record)
+        self.assertIn("no receipt", " ".join(problems))
+
+
+class TestVerifyAllRows(unittest.TestCase):
+    def setUp(self):
+        self.original_rpc = vb.rpc
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.record_path = Path(self.tmpdir.name) / "multichain.json"
+        self.out_path = Path(self.tmpdir.name) / "verified.json"
+
+    def tearDown(self):
+        vb.rpc = self.original_rpc
+        self.tmpdir.cleanup()
+
+    def write_record(self, rows):
+        self.record_path.write_text(json.dumps({"deployments": rows}), encoding="utf-8")
+
+    def run_rows(self, env, out=None):
+        args = types.SimpleNamespace(record=str(self.record_path), out=str(out or self.out_path))
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with mock.patch.dict(os.environ, env, clear=True), \
+             contextlib.redirect_stdout(stdout), \
+             contextlib.redirect_stderr(stderr):
+            code = vb.verify_all_rows(args, 1)
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    def test_success_writes_output_and_prints_json(self):
+        first, second = tx_hash(1), tx_hash(2)
+        address2 = "0x" + "22" * 20
+        log1 = transfer_log(first, 1000, 100)
+        log2 = transfer_log(second, 2000, 100, address=address2)
+        url1, url2 = "http://doge.example", "http://lover.example"
+        fake = MultiRpc({
+            url1: FakeChainRpc(chain_id=1, receipts={first: chain_receipt(first, 100, [log1])}, logs=[log1]),
+            url2: FakeChainRpc(chain_id=2, receipts={second: chain_receipt(second, 100, [log2])}, logs=[log2]),
+        })
+        vb.rpc = fake
+        self.write_record([
+            {"chain": "doge", "chainId": 1, "predicted": ADDRESS,
+             "mintedPerChain": "1000", "mints": [first], "block": 90},
+            {"chain": "lover", "chainId": 2, "predicted": address2,
+             "mintedPerChain": "2000", "mints": [second], "block": 90},
+        ])
+        code, stdout, stderr = self.run_rows({
+            "BRIDGE_RPC_URL_DOGE": url1,
+            "BRIDGE_RPC_URL_LOVER": url2,
+        })
+        self.assertEqual(code, 0)
+        self.assertEqual(stderr, "")
+        document = json.loads(stdout)
+        self.assertEqual(document["chainsVerified"], 2)
+        self.assertEqual([row["chain"] for row in document["chains"]], ["doge", "lover"])
+        self.assertTrue(self.out_path.is_file())
+        self.assertEqual(json.loads(self.out_path.read_text(encoding="utf-8"))["chainsVerified"], 2)
+        self.assertEqual({call[0] for call in fake.calls}, {url1, url2})
+
+    def test_failure_prints_mismatch_and_writes_nothing(self):
+        first, second = tx_hash(3), tx_hash(4)
+        address2 = "0x" + "33" * 20
+        log1 = transfer_log(first, 1000, 100)
+        log2 = transfer_log(second, 2000, 100, address=address2)
+        url1, url2 = "http://doge.example", "http://lover.example"
+        fake = MultiRpc({
+            url1: FakeChainRpc(chain_id=1, receipts={first: chain_receipt(first, 100, [log1])}, logs=[log1]),
+            url2: FakeChainRpc(chain_id=3, receipts={second: chain_receipt(second, 100, [log2])}, logs=[log2]),
+        })
+        vb.rpc = fake
+        self.write_record([
+            {"chain": "doge", "chainId": 1, "predicted": ADDRESS,
+             "mintedPerChain": "1000", "mints": [first], "block": 90},
+            {"chain": "lover", "chainId": 2, "predicted": address2,
+             "mintedPerChain": "2000", "mints": [second], "block": 90},
+        ])
+        code, stdout, stderr = self.run_rows({
+            "BRIDGE_RPC_URL_DOGE": url1,
+            "BRIDGE_RPC_URL_LOVER": url2,
+        })
+        self.assertEqual(code, 1)
+        self.assertEqual(stdout, "")
+        self.assertIn("mismatch: lover: chain id: endpoint reports 3, expected 2", stderr)
+        self.assertIn("nothing written: 1 row(s) failed, 1 row(s) ok", stderr)
+        self.assertFalse(self.out_path.exists())
+
+    def test_missing_endpoint_names_variable(self):
+        self.write_record([
+            {"chain": "doge", "chainId": 1, "predicted": ADDRESS,
+             "mintedPerChain": "0", "mints": [], "block": 90},
+        ])
+        code, stdout, stderr = self.run_rows({})
+        self.assertEqual(code, 1)
+        self.assertEqual(stdout, "")
+        self.assertIn("no endpoint: set BRIDGE_RPC_URL_DOGE or BRIDGE_RPC_URL", stderr)
+        self.assertIn("nothing written: 1 row(s) failed, 0 row(s) ok", stderr)
+        self.assertFalse(self.out_path.exists())
+
+    def test_empty_record_is_reported(self):
+        self.write_record([])
+        code, stdout, stderr = self.run_rows({})
+        self.assertEqual(code, 1)
+        self.assertEqual(stdout, "")
+        self.assertIn("mismatch: the record has no bridge rows", stderr)
+        self.assertIn("nothing written", stderr)
+        self.assertFalse(self.out_path.exists())
+
+    def test_duplicate_chain_is_reported(self):
+        tx = tx_hash(7)
+        log = transfer_log(tx, 1000, 100)
+        url = "http://doge.example"
+        vb.rpc = MultiRpc({
+            url: FakeChainRpc(chain_id=1, receipts={tx: chain_receipt(tx, 100, [log])}, logs=[log]),
+        })
+        row = {"chain": "doge", "chainId": 1, "predicted": ADDRESS,
+               "mintedPerChain": "1000", "mints": [tx], "block": 90}
+        self.write_record([row, dict(row)])
+        code, stdout, stderr = self.run_rows({"BRIDGE_RPC_URL_DOGE": url})
+        self.assertEqual(code, 1)
+        self.assertEqual(stdout, "")
+        self.assertIn("mismatch: doge: record: a second row for chain 'doge'", stderr)
+        self.assertIn("nothing written: 1 row(s) failed, 1 row(s) ok", stderr)
+        self.assertFalse(self.out_path.exists())
+
+    def test_output_write_failure_is_reported(self):
+        tx = tx_hash(8)
+        log = transfer_log(tx, 1000, 100)
+        url = "http://doge.example"
+        vb.rpc = MultiRpc({
+            url: FakeChainRpc(chain_id=1, receipts={tx: chain_receipt(tx, 100, [log])}, logs=[log]),
+        })
+        self.write_record([
+            {"chain": "doge", "chainId": 1, "predicted": ADDRESS,
+             "mintedPerChain": "1000", "mints": [tx], "block": 90},
+        ])
+        missing = Path(self.tmpdir.name) / "missing" / "verified.json"
+        code, stdout, stderr = self.run_rows({"BRIDGE_RPC_URL_DOGE": url}, out=missing)
+        self.assertEqual(code, 1)
+        self.assertEqual(stdout, "")
+        self.assertIn("verified, but the record could not be written", stderr)
+        self.assertFalse(missing.exists())
+
+    def test_chain_id_endpoint_is_used(self):
+        tx = tx_hash(5)
+        log = transfer_log(tx, 1000, 100)
+        url = "http://chain37.example"
+        vb.rpc = MultiRpc({
+            url: FakeChainRpc(chain_id=37, receipts={tx: chain_receipt(tx, 100, [log])}, logs=[log]),
+        })
+        self.write_record([
+            {"chain": "unknown", "chainId": 37, "predicted": ADDRESS,
+             "mintedPerChain": "1000", "mints": [tx], "block": 90},
+        ])
+        code, stdout, stderr = self.run_rows({"BRIDGE_RPC_URL_37": url})
+        self.assertEqual(code, 0)
+        self.assertEqual(stderr, "")
+        self.assertEqual(json.loads(stdout)["chainsVerified"], 1)
+
+    def test_shared_endpoint_is_used(self):
+        tx = tx_hash(6)
+        log = transfer_log(tx, 1000, 100)
+        url = "http://shared.example"
+        vb.rpc = MultiRpc({
+            url: FakeChainRpc(chain_id=37, receipts={tx: chain_receipt(tx, 100, [log])}, logs=[log]),
+        })
+        self.write_record([
+            {"chain": "unknown", "chainId": 37, "predicted": ADDRESS,
+             "mintedPerChain": "1000", "mints": [tx], "block": 90},
+        ])
+        code, stdout, stderr = self.run_rows({"BRIDGE_RPC_URL": url})
+        self.assertEqual(code, 0)
+        self.assertEqual(stderr, "")
+        self.assertEqual(json.loads(stdout)["chainsVerified"], 1)
+
+
+class TestEndpointFor(unittest.TestCase):
+    def test_chain_name_and_id_suffixes(self):
+        with mock.patch.dict(os.environ, {
+            "BRIDGE_RPC_URL_DOGE": "http://doge",
+            "BRIDGE_RPC_URL_BASE_SEPOLIA": "http://base",
+            "BRIDGE_RPC_URL_37": "http://37",
+            "BRIDGE_RPC_URL": "http://shared",
+        }, clear=True):
+            self.assertEqual(vb.endpoint_for("doge"), "http://doge")
+            self.assertEqual(vb.endpoint_for("base-sepolia"), "http://base")
+            self.assertEqual(vb.endpoint_for(37), "http://37")
+            self.assertIsNone(vb.endpoint_for("missing"))
+            self.assertIsNone(vb.endpoint_for(None))
 
 
 if __name__ == "__main__":
