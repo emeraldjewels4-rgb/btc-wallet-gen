@@ -43,6 +43,7 @@
 # diff. The directory has to be unignored before the file inside it can be.
 !/build/web/web9999/
 !/build/web/web9999/index.html
+!/build/web/web9999/server.mjs
 
 # The maintenance pipeline, and the tests that hold its review and drift paths to
 # drafting only. A test file on its own is not coverage: each one imports the module
