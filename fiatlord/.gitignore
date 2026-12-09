@@ -58,8 +58,15 @@
 !/x10_lover_events.py
 !/test_x10_ai_review.py
 !/test_x10_agent.py
+!/test_web3_redirect.py
 !/test_x10_lover_events.py
 # The live check's own regression test: it drives build/check_live.py against a
 # local host, so it belongs with the check rather than with the pipeline tests.
 !/test_check_live_undeployed.py
 !/requirements.txt
+
+# Local web9999 MySQL: the bootstrap script and the harness that drives it
+# against stub binaries. The datadir, socket, logs and credentials it manages
+# live in the ignored .local/ directory, never in node_modules.
+!/local_mysql.sh
+!/test_local_mysql.sh
