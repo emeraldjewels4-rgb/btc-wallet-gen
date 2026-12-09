@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Focused tests for verify_bridge.py's mint-log reconciliation.
+"""Focused tests for verify_bridge.py.
 
     python3 test_verify_bridge.py
     python3 -m pytest -q test_verify_bridge.py
 
 The RPC is a fake: eth_getLogs answers from a fixed log list and eth_blockNumber
-returns a fixed height. No network access is used. Covers ERC-20 Transfer and
-ERC-1155 TransferSingle, a wrong total, an on-chain mint missing from the
-record, and records with and without a deployment block.
+returns a fixed height. No network access is used. Covers mint-log
+reconciliation, verify() success and failures, verify_all_rows() output and
+failure messages, endpoint selection by chain name, chain id and shared URL,
+and the redaction of endpoint credentials.
 """
 import contextlib
 import io
@@ -336,6 +337,52 @@ class TestVerify(unittest.TestCase):
         self.assertIsNone(record)
         self.assertIn("chain id: boom", " ".join(problems))
 
+    def test_record_mismatch_is_reported(self):
+        other = "0x" + "44" * 20
+        fake = FakeChainRpc()
+        vb.rpc = fake
+        row = {
+            "chain": "doge",
+            "chainId": 2,
+            "predicted": other,
+            "mintedPerChain": "0",
+            "mints": [],
+            "block": 90,
+        }
+        record, problems = vb.verify(ADDRESS, 1, "http://rpc.example", 1, row, [])
+        self.assertIsNone(record)
+        message = " ".join(problems)
+        self.assertIn(f"record: predicted address {other} does not match {ADDRESS}", message)
+        self.assertIn("record: chainId 2 does not match 1", message)
+
+    def test_failed_receipt_and_missing_bridge_log_are_reported(self):
+        first, second = tx_hash(9), tx_hash(10)
+        bad_status = {
+            "status": "0x0",
+            "blockNumber": "0x64",
+            "logs": [transfer_log(first, 0, 100)],
+        }
+        no_bridge_log = {
+            "status": "0x1",
+            "blockNumber": "0x64",
+            "logs": [transfer_log(second, 0, 100, address=OTHER)],
+        }
+        fake = FakeChainRpc(receipts={first: bad_status, second: no_bridge_log})
+        vb.rpc = fake
+        row = {
+            "chain": "doge",
+            "chainId": 1,
+            "predicted": ADDRESS,
+            "mintedPerChain": "0",
+            "mints": [first, second],
+            "block": 90,
+        }
+        record, problems = vb.verify(ADDRESS, 1, "http://rpc.example", 1, row, [])
+        self.assertIsNone(record)
+        message = " ".join(problems)
+        self.assertIn("receipt status '0x0', not success", message)
+        self.assertIn(f"receipt has no log emitted by {ADDRESS}", message)
+
     def test_missing_receipt_is_reported(self):
         tx = tx_hash(2)
         fake = FakeChainRpc()
@@ -489,6 +536,34 @@ class TestVerifyAllRows(unittest.TestCase):
         self.assertEqual(stdout, "")
         self.assertIn("verified, but the record could not be written", stderr)
         self.assertFalse(missing.exists())
+
+    def test_invalid_row_is_reported(self):
+        self.write_record([
+            {"chain": "doge", "chainId": "bad", "predicted": "0x1234",
+             "mintedPerChain": "0", "mints": [], "block": 90},
+        ])
+        code, stdout, stderr = self.run_rows({"BRIDGE_RPC_URL_DOGE": "http://doge.example"})
+        self.assertEqual(code, 1)
+        self.assertEqual(stdout, "")
+        self.assertIn("record: predicted address '0x1234' is not a 20-byte 0x address", stderr)
+        self.assertIn("record: chainId 'bad' is not a number", stderr)
+        self.assertIn("nothing written: 1 row(s) failed, 0 row(s) ok", stderr)
+        self.assertFalse(self.out_path.exists())
+
+    def test_missing_record_is_reported(self):
+        missing = Path(self.tmpdir.name) / "missing.json"
+        args = types.SimpleNamespace(record=str(missing), out=str(self.out_path))
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with mock.patch.dict(os.environ, {}, clear=True), \
+             contextlib.redirect_stdout(stdout), \
+             contextlib.redirect_stderr(stderr):
+            code = vb.verify_all_rows(args, 1)
+        self.assertEqual(code, 1)
+        self.assertEqual(stdout.getvalue(), "")
+        self.assertIn(f"mismatch: record file {missing} does not exist", stderr.getvalue())
+        self.assertIn("nothing written", stderr.getvalue())
+        self.assertFalse(self.out_path.exists())
 
     def test_chain_id_endpoint_is_used(self):
         tx = tx_hash(5)
