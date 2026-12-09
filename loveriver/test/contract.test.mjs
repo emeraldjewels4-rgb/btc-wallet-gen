@@ -478,12 +478,13 @@ const modNonExemptFee = await publicClient.readContract({ address: token, abi: a
 check('property: moderate non-exempt transfer fee >= FEE_FLOOR', modNonExemptFee >= 1n);
 // Ensure fee-exempt treasury transfer still works: treasury -> alice
 const treasuryBefore = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [treasury] });
+const aliceBefore = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [alice] });
 const treasuryTx = await treasuryWallet.writeContract({ address: token, abi: artifact.abi, functionName: 'transfer', args: [alice, 100n] });
 await publicClient.waitForTransactionReceipt({ hash: treasuryTx });
 const treasuryAfter = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [treasury] });
-const aliceBefore = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [alice] });
+const aliceAfter = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [alice] });
 check('property: fee-exempt treasury->alice transfer: treasury decreases by 100', treasuryAfter === treasuryBefore - 100n);
-check('property: fee-exempt treasury->alice transfer: alice increases by 100', aliceBefore + 100n === await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [alice] }));
+check('property: fee-exempt treasury->alice transfer: alice increases by 100', aliceAfter === aliceBefore + 100n);
 // Ensure exempt recipient transfer still works: alice (exempt) -> alice is a no-op self-transfer,
 // so test that alice->bob exempt transfer works instead using the existing exemption
 // (bob was exempted in section 12; verify the exemption still holds the floor behavior)
@@ -577,12 +578,13 @@ const aliceBalAfter = await publicClient.readContract({ address: token, abi: art
 check('property: two consecutive transfers fee deducted twice', aliceBalAfter === aliceBalBefore - firstTransfer - secondTransfer);
 // Test: transfer all remaining balance
 const allBal = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [alice] });
+const bobBeforeAll = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [bob] });
 const allTransfer = await aliceWallet.writeContract({ address: token, abi: artifact.abi, functionName: 'transfer', args: [bob, allBal] });
 await publicClient.waitForTransactionReceipt({ hash: allTransfer });
 const allBalAfterAlice = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [alice] });
 const allBalAfterBob = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [bob] });
 check('property: transfer all balance: alice ends at 0', allBalAfterAlice === 0n);
-check('property: transfer all balance: bob receives net of fee', allBalAfterBob === netOf(allBal));
+check('property: transfer all balance: bob receives net of fee', allBalAfterBob === bobBeforeAll + netOf(allBal));
 
 await stop();
 
