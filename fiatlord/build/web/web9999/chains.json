@@ -1,0 +1,13 @@
+{
+  "checkedAt": "2026-12-08T12:00:00Z",
+  "networks": [
+    {
+      "name": "Ethereum",
+      "symbol": "ETH",
+      "chainId": "1",
+      "host": "localhost",
+      "state": "ok",
+      "primaryError": null
+    }
+  ]
+}
