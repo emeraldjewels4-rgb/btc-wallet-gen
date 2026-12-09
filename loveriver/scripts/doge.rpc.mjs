@@ -25,7 +25,7 @@ export async function doge_getInfo() {
   //   unlocked_until: number,
   //  _errors: any[]
   // }
-  const response = await fetch('rpcUrl()', {
+  const response = await fetch(rpcUrl(), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -49,7 +49,7 @@ export async function doge_getBalance(address) {
     throw new Error(`Invalid Dogecoin address: ${address}`)
   }
 
-  const response = await fetch('rpcUrl()', {
+  const response = await fetch(rpcUrl(), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -68,7 +68,7 @@ export async function doge_getBalance(address) {
 
 export async function doge_getBlockCount() {
   // Returns: number (current block height)
-  const response = await fetch('rpcUrl()', {
+  const response = await fetch(rpcUrl(), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({

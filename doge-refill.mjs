@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// DRAFT: the dry-run path is usable. The live send, audit log and budget
+// logic are incomplete; do not use --live until they are finished.
 /***
  * Dogecoin treasury refill bot.
  *
@@ -26,7 +28,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createSlackNotifier, resolveSlackWebhooks } from './notify.mjs';
-import { appendAuditLine, takeRunLock } from './run-lock.mjs';
 
 // — config —
 const AUDIT_DEFAULT = 'doge-refill-audit.jsonl';
@@ -77,10 +78,6 @@ async function dogePost(method, params = []) {
     headers: { 'Content-Type': 'application/json' },
     body,
   });
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`Tatum Dogecoin RPC ${res.status}: ${text}`);
-  }
   return res.json();
 }
 
@@ -149,7 +146,7 @@ async function tick(ctx) {
 
   // 6. Broadcast transaction via Tatum
   // Tatum has a send endpoint; simplified here
-  const txRes = await dogePost('doge_sendTransaction', [
+  await dogePost('doge_sendTransaction', [
     { from: treasuryAddress, to, amount: amount.toString() },
   ]);
 
