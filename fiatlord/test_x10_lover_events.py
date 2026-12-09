@@ -5,8 +5,8 @@
     python -m pytest -q test_x10_lover_events.py
 
 Covers log decoding (Transfer / RewardPaid / OperatorTransfer), topic0 handling,
-resume via last_indexed_block, and the --dry-run path. No RPC, database, or
-network access is used.
+resume from finalized_block and last_indexed_block, and the --dry-run path. No
+RPC, database, or network access is used.
 """
 import io
 import json
@@ -125,8 +125,8 @@ class TestResume(unittest.TestCase):
         loaded = ev.load_state()
         self.assertEqual(loaded["last_indexed_block"], 42)
 
-    def test_resume_uses_last_indexed_plus_one(self):
-        ev.save_state({"last_indexed_block": 100})
+    def test_resume_uses_finalized_block_plus_one(self):
+        ev.save_state({"last_indexed_block": 100, "finalized_block": 90})
         # Mock RPC + fetch + DB so main() runs without network.
         with mock.patch.object(ev, "rpc_call", return_value="0x68") as rpc, \
              mock.patch.object(ev, "fetch_logs", return_value=[]) as fetch, \
@@ -142,13 +142,82 @@ class TestResume(unittest.TestCase):
                     ev.main()
         # rpc called for eth_blockNumber
         self.assertTrue(rpc.called)
-        # fetch_logs called with from_block = 101
+        # fetch_logs starts after the finalized block, not after the indexed tip
+        self.assertTrue(fetch.called)
+        args, kwargs = fetch.call_args
+        self.assertEqual(args[2], 91)
+        # save_state advances finalized to 92 and last indexed to 104 (0x68)
+        self.assertTrue(save.called)
+        saved = save.call_args[0][0]
+        self.assertEqual(saved["last_indexed_block"], 104)
+        self.assertEqual(saved["finalized_block"], 92)
+
+    def test_saved_finalized_block_changes_the_next_run(self):
+        ev.save_state({"last_indexed_block": 100, "finalized_block": 90})
+        with mock.patch.object(ev, "rpc_call", side_effect=["0x68", "0x6e"]), \
+             mock.patch.object(ev, "fetch_logs", return_value=[]) as fetch, \
+             mock.patch.object(ev, "db_connect"), \
+             mock.patch.object(ev, "ensure_table"), \
+             mock.patch("sys.argv", ["x10_lover_events.py"]):
+            with mock.patch.dict("os.environ", {"LOVER_RPC_URL": "http://x", "LOVER_CONTRACT_ADDRESS": "0x1"}):
+                buf = io.StringIO()
+                with mock.patch("sys.stdout", buf):
+                    ev.main()
+                    ev.main()
+        starts = [call.args[2] for call in fetch.call_args_list]
+        self.assertEqual(starts, [91, 93])
+        state = ev.load_state()
+        self.assertEqual(state["last_indexed_block"], 110)
+        self.assertEqual(state["finalized_block"], 98)
+
+    def test_from_block_overrides_stored_finalized_block(self):
+        ev.save_state({"last_indexed_block": 100, "finalized_block": 90})
+        with mock.patch.object(ev, "rpc_call", return_value="0x68"), \
+             mock.patch.object(ev, "fetch_logs", return_value=[]) as fetch, \
+             mock.patch.object(ev, "db_connect"), \
+             mock.patch.object(ev, "ensure_table"), \
+             mock.patch.object(ev, "save_state"), \
+             mock.patch("sys.argv", ["x10_lover_events.py", "--from-block", "50"]):
+            with mock.patch.dict("os.environ", {"LOVER_RPC_URL": "http://x", "LOVER_CONTRACT_ADDRESS": "0x1"}):
+                buf = io.StringIO()
+                with mock.patch("sys.stdout", buf):
+                    ev.main()
+        self.assertTrue(fetch.called)
+        args, _ = fetch.call_args
+        self.assertEqual(args[2], 50)
+
+    def test_resume_zero_finalized_block_reprocesses_from_start(self):
+        ev.save_state({"last_indexed_block": 100, "finalized_block": 0})
+        with mock.patch.object(ev, "rpc_call", return_value="0x68"), \
+             mock.patch.object(ev, "fetch_logs", return_value=[]) as fetch, \
+             mock.patch.object(ev, "db_connect"), \
+             mock.patch.object(ev, "ensure_table"), \
+             mock.patch.object(ev, "save_state"), \
+             mock.patch("sys.argv", ["x10_lover_events.py"]):
+            with mock.patch.dict("os.environ", {"LOVER_RPC_URL": "http://x", "LOVER_CONTRACT_ADDRESS": "0x1"}):
+                buf = io.StringIO()
+                with mock.patch("sys.stdout", buf):
+                    ev.main()
+        self.assertTrue(fetch.called)
+        args, kwargs = fetch.call_args
+        self.assertEqual(args[2], 1)
+
+    def test_resume_legacy_state_uses_last_indexed_plus_one(self):
+        ev.save_state({"last_indexed_block": 100})
+        # Mock RPC + fetch + DB so main() runs without network.
+        with mock.patch.object(ev, "rpc_call", return_value="0x68"), \
+             mock.patch.object(ev, "fetch_logs", return_value=[]) as fetch, \
+             mock.patch.object(ev, "db_connect"), \
+             mock.patch.object(ev, "ensure_table"), \
+             mock.patch.object(ev, "save_state"), \
+             mock.patch("sys.argv", ["x10_lover_events.py"]):
+            with mock.patch.dict("os.environ", {"LOVER_RPC_URL": "http://x", "LOVER_CONTRACT_ADDRESS": "0x1"}):
+                buf = io.StringIO()
+                with mock.patch("sys.stdout", buf):
+                    ev.main()
         self.assertTrue(fetch.called)
         args, kwargs = fetch.call_args
         self.assertEqual(args[2], 101)
-        # save_state called with to_block 104 (0x68)
-        self.assertTrue(save.called)
-        self.assertEqual(save.call_args[0][0]["last_indexed_block"], 104)
 
 
 class TestDryRun(unittest.TestCase):

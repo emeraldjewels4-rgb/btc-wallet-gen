@@ -7,6 +7,8 @@ Features
 - Finality tracking: stores a confirmation count for each event and a
   finalized block in the state file. Events inside the confirmation window are
   provisional.
+- Restart: starts after the last finalized block, so the unfinalized range is
+  fetched again and can be reorganized.
 
 Usage
 ~~~~~
@@ -283,44 +285,6 @@ def insert_events(conn, events):
     return len(events)
 
 
-def load_events_summary(conn):
-    """Load cumulative net amounts per event type and per address from the DB.
-
-    Also returns the max confirmations seen, for debugging.
-    """
-    with conn.cursor() as cur:
-        cur.execute(
-            """
-            SELECT event_name,
-                   from_address,
-                   SUM(CAST(amount AS DECIMAL(65,0))) AS total_net,
-                   COUNT(*) AS event_count,
-                   MAX(confirmations) AS max_confirmations
-            FROM lover_token_events
-            WHERE event_name IN ('RewardPaid', 'OperatorTransfer')
-            GROUP BY event_name, from_address
-            """
-        )
-        event_totals = {}
-        for row in cur.fetchall():
-            event_totals.setdefault(row[0], {})[row[1]] = {
-                "total_net": int(row[2]) if row[2] else 0,
-                "event_count": int(row[3]),
-                "max_confirmations": int(row[4]) if row[4] else 0,
-            }
-
-        cur.execute(
-            """
-            SELECT MAX(confirmations) AS global_max_confirmations
-            FROM lover_token_events
-            """
-        )
-        row = cur.fetchone()
-        global_max = int(row[0]) if row and row[0] is not None else 0
-
-    return event_totals, global_max
-
-
 # --------------------------------------------------------------------------- #
 # On-chain indexing with confirmation depth
 # --------------------------------------------------------------------------- #
@@ -361,14 +325,20 @@ def main():
     state = load_state()
     # State fields: last_indexed_block, finalized_block, contract, updated_at
     last_indexed = state.get("last_indexed_block")
-    finalized_block = state.get("finalized_block", 0)
+    # A missing key means the state predates finality tracking. A stored 0 is
+    # different: it means no block was final yet, so the whole range is reprocessed.
+    finalized_block = state.get("finalized_block")
     if os.environ.get("LOVER_FINALIZED_BLOCK") is not None:
         finalized_block = int(os.environ["LOVER_FINALIZED_BLOCK"])
 
-    # Determine starting block
+    # Determine starting block. Start after the last finalized block so the
+    # unfinalized range is fetched again; it may have been reorganized.
     if args.from_block is not None:
         from_block = args.from_block
+    elif finalized_block is not None:
+        from_block = finalized_block + 1
     elif last_indexed is not None:
+        # Old state without a finalized_block: keep the old resume behavior.
         from_block = last_indexed + 1
     else:
         deploy_block = resolve_deploy_block()
@@ -440,13 +410,13 @@ def main():
         print(f"  blocks {block}..{end}: {len(logs)} logs, {len(events)} events (total {total})")
         block = end + 1
 
-    if not args.dry_run and safe_block > finalized_block:
+    if not args.dry_run and safe_block > (finalized_block or 0):
         finalized_block = min(safe_block, to_block)
 
     # Persist state: last_indexed_block + finalized_block
     new_state = {
         "last_indexed_block": max(last_indexed or 0, to_block),
-        "finalized_block": finalized_block,
+        "finalized_block": finalized_block or 0,
         "contract": contract,
         "updated_at": int(time.time()),
         "confirmation_depth": confirmation_depth,
