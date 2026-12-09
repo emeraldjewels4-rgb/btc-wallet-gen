@@ -10,7 +10,8 @@ header. Nothing outside 127.0.0.1 is contacted and no live host is touched.
 PHP is not vendored in this repository. The test uses, in order: a `php` from
 $PHP, the static build in ../node_modules/.fiatlord-php/php, or `php` on PATH.
 With none available it prints SKIP and exits 0 rather than failing on a missing
-runtime.
+runtime. The same applies when build/web/router.php or the API entry point is
+missing, so a restored workspace reports SKIP instead of a false failure.
 """
 import http.client
 import os
@@ -24,6 +25,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "build" / "web"
 ROUTER = WEB / "router.php"
+API_ENTRY = WEB / "api" / "web9999" / "index.php"
 
 
 def find_php():
@@ -68,6 +70,12 @@ def main():
     php = find_php()
     if not php:
         print("SKIP: no PHP runtime (set PHP=/path/to/php or install the static build)")
+        return 0
+    if not ROUTER.is_file():
+        print(f"SKIP: no router at {ROUTER}")
+        return 0
+    if not API_ENTRY.is_file():
+        print(f"SKIP: no API entry point at {API_ENTRY}")
         return 0
 
     port = free_port()

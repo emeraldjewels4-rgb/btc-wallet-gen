@@ -122,7 +122,7 @@ case " $* " in
   *)
     if [ ! -t 0 ]; then
       input=""
-      read -r input || true
+      read -r -t 1 input || true
       printf 'stdin %s\n' "$input" >> "$STUB_LOG"
     fi
     ;;
