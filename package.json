@@ -59,11 +59,11 @@
     "ecpair": "^3.0.2",
     "ssh2": "^1.17.0",
     "tiny-secp256k1": "^2.2.5",
-    "viem": "^2.58.8",
+    "viem": "^2.58.10",
     "wif": "^5.0.0"
   },
   "devDependencies": {
-    "hardhat": "^3.23.0",
+    "hardhat": "^3.24.0",
     "js-yaml": "^4.3.3"
   },
   "overrides": {
