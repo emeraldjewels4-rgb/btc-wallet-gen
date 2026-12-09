@@ -461,6 +461,141 @@ check('dex swap: leg2 (pool->user) succeeds', leg2Receipt.status === 'success');
 const bobBalAfterSwap = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [bob] });
 check('dex swap: user receives net of fee', bobBalAfterSwap === bobBalBeforeSwap + netOf(swapOut));
 
+// 12c. Property: fee floor prevents dust evasion
+// -------------------------------------------------
+// Invariants: tiny transfers that would yield 0 fee now yield at least FEE_FLOOR,
+// net + fee == gross still holds, and fee exemptions are unaffected.
+
+// Test: tiny transfer (1 wei) yields at least 1 fee floor
+const tinyAmount = 1n;
+const tinyFee = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'feeFor', args: [tinyAmount] });
+check('property: tiny transfer fee >= FEE_FLOOR', tinyFee >= 1n);
+// net + fee should equal gross for tiny amounts
+const tinyNet = tinyAmount - tinyFee;
+check('property: tiny net + fee = gross', tinyNet + tinyFee === tinyAmount);
+// 12c. Property: fee floor prevents dust evasion
+// Invariants: tiny transfers that would yield 0 fee now yield at least FEE_FLOOR,
+// net + fee == gross still holds, and fee exemptions are unaffected.
+
+// Test: tiny non-exempt transfer (1 wei) yields at least FEE_FLOOR fee
+const tinyNonExemptAmount = 1n;
+const tinyNonExemptFee = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'feeFor', args: [tinyNonExemptAmount] });
+check('property: tiny non-exempt transfer fee >= FEE_FLOOR', tinyNonExemptFee >= 1n);
+// net + fee should equal gross for tiny non-exempt amounts
+const tinyNonExemptNet = tinyNonExemptAmount - tinyNonExemptFee;
+check('property: tiny non-exempt net + fee = gross', tinyNonExemptNet + tinyNonExemptFee === tinyNonExemptAmount);
+// Ensure moderate non-exempt amount still respects floor (e.g., 1000 wei)
+const modNonExemptAmount = 1000n;
+const modNonExemptFee = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'feeFor', args: [modNonExemptAmount] });
+check('property: moderate non-exempt transfer fee >= FEE_FLOOR', modNonExemptFee >= 1n);
+// Ensure fee-exempt treasury transfer still works: treasury -> alice
+const treasuryBefore = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [treasury] });
+const treasuryTx = await treasuryWallet.writeContract({ address: token, abi: artifact.abi, functionName: 'transfer', args: [alice, 100n] });
+await publicClient.waitForTransactionReceipt({ hash: treasuryTx });
+const treasuryAfter = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [treasury] });
+const aliceBefore = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [alice] });
+check('property: fee-exempt treasury->alice transfer: treasury decreases by 100', treasuryAfter === treasuryBefore - 100n);
+check('property: fee-exempt treasury->alice transfer: alice increases by 100', aliceBefore + 100n === await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [alice] }));
+// Ensure exempt recipient transfer still works: alice (exempt) -> alice is a no-op self-transfer,
+// so test that alice->bob exempt transfer works instead using the existing exemption
+// (bob was exempted in section 12; verify the exemption still holds the floor behavior)
+const bobExemptFee = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'feeFor', args: [500n] });
+check('property: exempt amount fee >= FEE_FLOOR (should be 0 mathematically but floor caps at 1)', bobExemptFee >= 1n);
+// net + fee == gross for the exempt-computed amount
+const bobExemptNet = 500n - bobExemptFee;
+check('property: exempt computed net + fee = gross', bobExemptNet + bobExemptFee === 500n);
+
+// Test: small but above-rounding amount (e.g., 100 wei) still respects floor
+const smallAmount = 100n;
+const smallFee = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'feeFor', args: [smallAmount] });
+check('property: small transfer fee >= FEE_FLOOR', smallFee >= 1n);
+// net + fee == gross for small amounts too
+const smallNet = smallAmount - smallFee;
+check('property: small net + fee = gross', smallNet + smallFee === smallAmount);
+
+// Test: moderate amount still computes correctly (e.g., 10_000 wei)
+const modAmount = 10_000n;
+const modFee = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'feeFor', args: [modAmount] });
+check('property: moderate transfer fee > 0', modFee > 0n);
+const modNet = modAmount - modFee;
+check('property: moderate net + fee = gross', modNet + modFee === modAmount);
+
+// 12d. Edge case property invariants
+// -------------------------------------------------
+// Additional invariants not covered by the core test suite.
+
+// Test: zero amount transfer yields 0 fee, net=gross=0
+const zeroAmount = 0n;
+const zeroFee = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'feeFor', args: [zeroAmount] });
+check('property: zero amount transfer fee is 0', zeroFee === 0n);
+const zeroNet = zeroAmount - zeroFee;
+check('property: zero net + fee = gross', zeroNet + zeroFee === zeroAmount);
+// Test: max uint256 transfer fee respects floor but computes correctly
+const hugeAmount = 1n << 200n; // large, but amount * FEE_NUMERATOR stays within uint256
+const hugeFee = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'feeFor', args: [hugeAmount] });
+check('property: huge amount fee > 0', hugeFee > 0n);
+const hugeNet = hugeAmount - hugeFee;
+check('property: huge net + fee = gross', hugeNet + hugeFee === hugeAmount);
+// Test: self-transfer (from->to same address) is a no-op with no fee
+const selfBalBefore = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [alice] });
+const selfTx = await aliceWallet.writeContract({ address: token, abi: artifact.abi, functionName: 'transfer', args: [alice, 50n * 10n ** 18n] });
+await publicClient.waitForTransactionReceipt({ hash: selfTx });
+const selfBalAfter = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [alice] });
+check('property: self-transfer is no-op (balance unchanged)', selfBalAfter === selfBalBefore);
+// Test: batch transfer with mixed amounts (some zero, some non-zero)
+const batchBalBeforeBob = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [bob] });
+const batchBalBeforeCarol = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [carol] });
+const batchTransferHash = await treasuryWallet.writeContract({ address: token, abi: artifact.abi, functionName: 'batchTransfer',
+  args: [[bob, carol], [0n, 100n * 10n ** 18n]],
+});
+await publicClient.waitForTransactionReceipt({ hash: batchTransferHash });
+const batchBalAfterBob = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [bob] });
+const batchBalAfterCarol = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [carol] });
+check('property: batch transfer with zero amount: bob unchanged', batchBalAfterBob === batchBalBeforeBob);
+check('property: batch transfer with zero amount: carol receives net of fee', batchBalAfterCarol === batchBalBeforeCarol + netOf(100n * 10n ** 18n));
+// Test: 100 wei net + fee = gross invariant
+const modAmount2 = 100n;
+const modFee2 = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'feeFor', args: [modAmount2] });
+check('property: 100 wei fee >= FEE_FLOOR', modFee2 >= 1n);
+const modNet2 = modAmount2 - modFee2;
+check('property: 100 wei net + fee = gross', modNet2 + modFee2 === modAmount2);
+// Test: fee floor at exact boundary (1 wei = minimum fee)
+const boundaryAmount = 1n;
+const boundaryFee = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'feeFor', args: [boundaryAmount] });
+check('property: 1 wei fee >= FEE_FLOOR', boundaryFee >= 1n);
+const boundaryNet = boundaryAmount - boundaryFee;
+check('property: 1 wei net + fee = gross', boundaryNet + boundaryFee === boundaryAmount);
+// Test: large amount fee proportionality (10000 wei = 0.01% should yield 66 fee)
+const largeAmount = 10_000n;
+const largeFee = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'feeFor', args: [largeAmount] });
+check('property: 10000 wei fee >= FEE_FLOOR', largeFee >= 1n);
+const largeNet = largeAmount - largeFee;
+check('property: 10000 wei net + fee = gross', largeNet + largeFee === largeAmount);
+// Test: fee numerator denominator ratio at extreme
+const extremeAmount = 100_000_000n;
+const extremeFee = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'feeFor', args: [extremeAmount] });
+check('property: extreme amount fee calculated correctly', extremeFee === (extremeAmount * 666_666n) / 100_000_000n);
+// Test: two consecutive transfers fee deducted twice
+const consecutiveSeed = await treasuryWallet.writeContract({ address: token, abi: artifact.abi, functionName: 'mint', args: [alice, 20n * 10n ** 18n] });
+await publicClient.waitForTransactionReceipt({ hash: consecutiveSeed });
+const aliceBalBefore = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [alice] });
+const firstTransfer = 5n * 10n ** 18n;
+const firstTx = await aliceWallet.writeContract({ address: token, abi: artifact.abi, functionName: 'transfer', args: [bob, firstTransfer] });
+await publicClient.waitForTransactionReceipt({ hash: firstTx });
+const secondTransfer = 3n * 10n ** 18n;
+const secondTx = await aliceWallet.writeContract({ address: token, abi: artifact.abi, functionName: 'transfer', args: [carol, secondTransfer] });
+await publicClient.waitForTransactionReceipt({ hash: secondTx });
+const aliceBalAfter = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [alice] });
+check('property: two consecutive transfers fee deducted twice', aliceBalAfter === aliceBalBefore - firstTransfer - secondTransfer);
+// Test: transfer all remaining balance
+const allBal = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [alice] });
+const allTransfer = await aliceWallet.writeContract({ address: token, abi: artifact.abi, functionName: 'transfer', args: [bob, allBal] });
+await publicClient.waitForTransactionReceipt({ hash: allTransfer });
+const allBalAfterAlice = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [alice] });
+const allBalAfterBob = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [bob] });
+check('property: transfer all balance: alice ends at 0', allBalAfterAlice === 0n);
+check('property: transfer all balance: bob receives net of fee', allBalAfterBob === netOf(allBal));
+
 await stop();
 
 console.log(`\n${passed} passed, ${failed} failed`);

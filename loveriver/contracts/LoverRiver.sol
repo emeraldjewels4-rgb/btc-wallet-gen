@@ -20,6 +20,8 @@ contract LoverRiver is ERC20, Ownable, Pausable {
     uint256 public constant FEE_NUMERATOR = 666_666;
     /// @notice Fee denominator (100%).
     uint256 public constant FEE_DENOMINATOR = 100_000_000;
+    /// @notice Minimum fee floor: 1 wei of fee; fee of 0 is rounded up to 1 to prevent dust evasion.
+    uint256 public constant FEE_FLOOR = 1;
 
     /// @notice Maximum total supply. 0 means unlimited.
     uint256 public immutable CAP;
@@ -57,7 +59,11 @@ contract LoverRiver is ERC20, Ownable, Pausable {
 
     /// @notice Fee charged on `amount` at the current rate, rounded down.
     function feeFor(uint256 amount) public pure returns (uint256) {
-        return (amount * FEE_NUMERATOR) / FEE_DENOMINATOR;
+        if (amount == 0) {
+            return 0;
+        }
+        uint256 fee = (amount * FEE_NUMERATOR) / FEE_DENOMINATOR;
+        return fee < FEE_FLOOR ? FEE_FLOOR : fee;
     }
 
     /// @notice Change the fee wallet. Operator only. The new wallet becomes
@@ -156,7 +162,7 @@ contract LoverRiver is ERC20, Ownable, Pausable {
     ///      side is fee-exempt, then move the net (or the full amount).
     function _update(address from, address to, uint256 value) internal override {
         require(!paused(), "LoverRiver: paused");
-        if (from != address(0) && to != address(0) && !isFeeExempt[from] && !isFeeExempt[to]) {
+        if (from != address(0) && to != address(0) && from != to && !isFeeExempt[from] && !isFeeExempt[to]) {
             uint256 fee = feeFor(value);
             if (fee > 0) {
                 super._update(from, feeWallet, fee);
