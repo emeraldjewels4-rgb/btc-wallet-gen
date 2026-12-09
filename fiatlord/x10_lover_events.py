@@ -261,9 +261,10 @@ def ensure_table(conn):
             cur.execute(
                 "ALTER TABLE lover_token_events ADD COLUMN confirmations INT UNSIGNED NOT NULL DEFAULT 0 AFTER amount"
             )
-        except pymysql.MySQLError:
-            # Column already exists or other issue – ignore and continue.
-            pass
+        except pymysql.MySQLError as error:
+            # 1060 is "duplicate column name"; anything else is a real failure.
+            if not error.args or error.args[0] != 1060:
+                raise
 
 
 def insert_events(conn, events):
@@ -339,6 +340,7 @@ def main():
     parser = argparse.ArgumentParser(description="Index LOVER token events into MySQL")
     parser.add_argument("--from-block", type=int, default=None, help="starting block (overrides state)")
     parser.add_argument("--to-block", type=int, default=None, help="ending block (default: latest)")
+    parser.add_argument("--chunk", type=int, default=5000, help="blocks per eth_getLogs request")
     parser.add_argument("--confirmations", type=int, default=None,
                         help=f"override confirmation depth (default: {DEFAULT_CONFIRMATION_DEPTH})")
     parser.add_argument("--dry-run", action="store_true", help="fetch and decode only, no DB writes")
@@ -403,7 +405,7 @@ def main():
     total = 0
     block = from_block
     while block <= to_block:
-        end = min(block + 5000 - 1, to_block)
+        end = min(block + args.chunk - 1, to_block)
         try:
             logs = fetch_logs(rpc_url, contract, block, end)
         except Exception as exc:
@@ -443,7 +445,7 @@ def main():
 
     # Persist state: last_indexed_block + finalized_block
     new_state = {
-        "last_indexed_block": to_block,
+        "last_indexed_block": max(last_indexed or 0, to_block),
         "finalized_block": finalized_block,
         "contract": contract,
         "updated_at": int(time.time()),
