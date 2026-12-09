@@ -866,3 +866,84 @@ writes it under `build/web`, with no `public_html` upload, live verification, or
 automatic restore. After reviewing the local diff, publish deliberately with
 `$PY x10_deploy.py push`. `$PY x10_broadcast.py --fix` also drafts only; the scheduled
 `web9999 broadcast` task remains disabled.
+
+## Local web9999 database
+
+The development MySQL behind `build/web/api/web9999` belongs to this checkout.
+It is not the live host's database and it is not inside `node_modules`:
+
+| Path | Holds |
+|---|---|
+| `fiatlord/.local/mysql/data` | the datadir (`ibdata1`, `mysql/`, `web9999/`) |
+| `fiatlord/.local/mysql/run` | `mysql.sock` on POSIX, the `web9999_mysql` named pipe on Windows, and `mysqld.pid` |
+| `fiatlord/.local/mysql/log` | `mysqld.err`, `mysqld.out` |
+
+`fiatlord/.gitignore` is a whitelist, so nothing under `fiatlord/.local/` is
+tracked, and the root `.gitignore` names it too. `npm ci` replaces
+`node_modules` wholesale, which is why the datadir may not live there; it used
+to (`node_modules/.fiatlord-mysql`) and `npm ci` would have taken the database
+with it. The first `start` moves that old datadir here and leaves
+`node_modules` disposable.
+
+### Start, stop, and what survives a restore
+
+```
+bash fiatlord/local_mysql.sh              # start: initialise if needed, then run
+bash fiatlord/local_mysql.sh status      # running / stopped
+bash fiatlord/local_mysql.sh paths       # resolved paths, writes nothing
+bash fiatlord/local_mysql.sh seed        # load seed.sql (never automatic)
+bash fiatlord/local_mysql.sh stop
+bash fiatlord/local_mysql.sh reset --force   # delete the local database
+```
+
+Every path is derived from the script's own location, so a workspace restored
+to a different directory gets the same layout, and the command is the same.
+`start` is idempotent:
+
+- a datadir is initialised only when it is absent, so a second `start` - or a
+  restart after `stop` - reuses the data instead of replacing it;
+- a non-empty datadir without `mysql/` is refused rather than initialised over,
+  because that is what a half-restored database looks like;
+- `schema.sql` is applied on every start when it exists, so it must be written
+  with `CREATE TABLE IF NOT EXISTS` (there is no schema there yet: the API
+  directory is empty in this checkout and the script says so);
+- `seed.sql` is applied only by `seed`, never by `start`;
+- a stale pid file from a killed server is removed, not trusted.
+
+The server binary comes from `WEB9999_MYSQL_HOME` (the directory holding
+`mysqld`, or its `bin/`), else `mysqld` on `PATH`, else the usual install
+locations, else a legacy `node_modules` copy. A machine with none of those is a
+refusal that names `WEB9999_MYSQL_HOME`, never a silent no-op.
+
+### Why it stays private
+
+| Control | Effect |
+|---|---|
+| `--skip-networking`, always | no TCP listener, and no flag or variable can switch one on |
+| `--mysqlx=0` | the X plugin's port 33060 stays closed |
+| `--no-defaults` | a system `my.cnf` cannot add a port or a bind address |
+| unix socket, or a Windows named pipe | the only way in is a local socket/pipe, never the network |
+| `chmod 700` on the state root, `data/`, `run/`; `750` on `log/` | other accounts cannot read the datadir |
+| `--local-infile=0`, `--skip-name-resolve` | no file imports, no reverse-DNS lookups |
+
+`root` has no password because only the local socket or pipe reaches it - the
+same posture as the previous node_modules setup. A local process that can open
+that socket can connect; if TCP is ever enabled by hand, set a root password
+first. The script's own client calls pass the same socket/pipe
+(`--protocol=SOCKET`, or `--protocol=PIPE` on Windows) and clear `MYSQL_PWD`, so
+they cannot be pointed at another server by the environment.
+
+### Checking it
+
+```
+bash fiatlord/test_local_mysql.sh
+```
+
+Runs the script against stub `mysqld`/`mysqladmin`/`mysql` binaries in a
+throwaway checkout, so it needs no MySQL install and no network. It asserts the
+state path is `fiatlord/.local/mysql` and never `node_modules`, that a legacy
+datadir is moved and then reused, that a second start neither re-initialises nor
+starts a second server, that the server is started with `--no-defaults`,
+`--skip-networking` and never `--port`/`--bind-address`, that the schema and seed
+are applied over the local connection, that `reset` refuses without `--force`,
+and that a `WEB9999_MYSQL_HOME` without `mysqld` fails with a message naming it.
