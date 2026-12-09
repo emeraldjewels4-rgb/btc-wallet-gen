@@ -36,6 +36,7 @@
     "test:upload": "node test/upload-test.mjs",
     "publish": "node publish-status.mjs",
     "test:publish": "node test/publish-status-test.mjs",
+    "test:doge-refill": "node test/doge-refill-test.mjs",
     "verify:tree": "node verify-tree.mjs"
   },
   "dependencies": {
