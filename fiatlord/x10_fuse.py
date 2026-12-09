@@ -59,12 +59,31 @@ _DOTENV = {}
 MAX_SUPPLY = 21_000_000 * 10 ** 18
 ADDRESS = re.compile(r"^0x[0-9a-fA-F]{40}$")
 BARE_HASH = re.compile(r"^[0-9a-f]{64}$")
+# Zero padding that looks like an address but is not one: 0x plus 40 or more zeros.
+ZERO_PADDED = re.compile(r"^0x0{40,}$")
 
 
 def bare(value):
     """Hashes are stored bare in these records, but be tolerant of a 0x prefix."""
     text = str(value).strip().lower()
     return text[2:] if text.startswith("0x") else text
+
+
+def _address_fault(value):
+    """Why a recorded address cannot be used, or None when it is a 40-hex address.
+
+    A placeholder row is refused as a missing record rather than scored field by
+    field: a zero-padded or invented value is not a deployment, and treating it
+    as one let the mirror look complete when nothing had been verified.
+    """
+    text = str(value or "")
+    if ADDRESS.match(text):
+        return None
+    if text in ("", "0x"):
+        return "address is missing"
+    if ZERO_PADDED.match(text):
+        return f"address is zero padding ({len(text)} chars), not an address"
+    return "address is not a 40-hex EVM address"
 
 
 def load(path, default=None):
@@ -127,8 +146,11 @@ def check():
     def note(ok, message):
         findings.append((ok, message))
 
+    mined_present = os.path.exists(MINED)
     deployments, solutions = mined_rows()
-    if not deployments:
+    if not mined_present:
+        note(False, "build/mined.json is missing: no deployment or solution records to mirror")
+    elif not deployments:
         note(False, "build/mined.json has no deployments")
     for chain, row in sorted(deployments.items()):
         note(ADDRESS.match(row.get("address", "")) is not None,
@@ -178,15 +200,28 @@ def check():
             note(prev == previous, f"{label}: prevHash links to the solution before it")
         per_chain[f"{chain}:prev"] = digest
 
-    note(supply <= MAX_SUPPLY,
-         f"supply {supply / 10 ** 18:g} within cap {MAX_SUPPLY / 10 ** 18:g}")
-    note(supply == sum(int(row.get("reward") or 0) for row in solutions),
-         f"supply equals the sum of {len(solutions)} recorded rewards")
+    if not solutions:
+        note(False, "no mining solutions recorded: supply cannot be verified")
+    else:
+        note(supply <= MAX_SUPPLY,
+             f"supply {supply / 10 ** 18:g} within cap {MAX_SUPPLY / 10 ** 18:g}")
+        note(supply == sum(int(row.get("reward") or 0) for row in solutions),
+             f"supply equals the sum of {len(solutions)} recorded rewards")
 
-    for row in bridged_rows():
+    if not os.path.exists(MULTI):
+        note(False, "build/multichain.json is missing: no bridge deployment records")
+        return findings
+
+    bridged = bridged_rows()
+    if not bridged:
+        note(False, "build/multichain.json has no bridge deployments")
+    for row in bridged:
         chain = row.get("chain")
-        note(ADDRESS.match(str(row.get("predicted") or "")) is not None,
-             f"bridged {chain}: address {row.get('predicted')}")
+        fault = _address_fault(row.get("predicted"))
+        if fault is not None:
+            note(False, f"bridged {chain}: {fault} - placeholder row, not a deployment record")
+            continue
+        note(True, f"bridged {chain}: address {row.get('predicted')}")
         note(int(row.get("chainId") or 0) > 0, f"bridged {chain}: chain id {row.get('chainId')}")
         mints = row.get("mints") or []
         note(all(BARE_HASH.match(bare(m)) for m in mints),
@@ -678,6 +713,17 @@ def cmd_probe(_args):
 
 
 def cmd_push(args):
+    # The import gate: a record that fails check() must never reach the database,
+    # and --dry-run is the same import with the writes withheld, so it is gated too.
+    findings = check()
+    bad = [message for ok, message in findings if not ok]
+    if bad:
+        print(f"refusing to import: {len(bad)} record check(s) still fail")
+        for message in bad:
+            print(f"  FAIL {message}")
+        print("nothing was sent; run `python x10_fuse.py check` for the full report")
+        return 1
+
     cfg = db_settings()
     feed = build_feed()
     statements = split_statements(build_sql(feed))
@@ -757,6 +803,14 @@ def cmd_feed(_args):
 
 
 def cmd_sql(_args):
+    findings = check()
+    bad = [message for ok, message in findings if not ok]
+    if bad:
+        print(f"refusing to write SQL: {len(bad)} record check(s) still fail")
+        for message in bad:
+            print(f"  FAIL {message}")
+        print("run `python x10_fuse.py check` for the full report")
+        return 1
     feed = build_feed()
     text = build_sql(feed)
     write(SQL, text)
