@@ -142,8 +142,9 @@ contract LoverRiver is ERC20, Ownable, Pausable {
     ///         minus the fee. Operator only.
     function operatorTransfer(address from, address to, uint256 amount) external onlyOwner whenNotPaused {
         require(from != address(0) && to != address(0), "LoverRiver: zero address");
+        uint256 net = amount - _transferFee(from, to, amount);
         _transfer(from, to, amount);
-        emit OperatorTransfer(from, to, amount - feeFor(amount));
+        emit OperatorTransfer(from, to, net);
     }
 
     /// @notice Send `amounts[i]` tokens from msg.sender to `recipients[i]` in one
@@ -158,16 +159,23 @@ contract LoverRiver is ERC20, Ownable, Pausable {
         return true;
     }
 
+    /// @dev Fee charged when `from` moves `amount` to `to`; zero for mints,
+    ///      burns, self-transfers and fee-exempt sides.
+    function _transferFee(address from, address to, uint256 amount) internal view returns (uint256) {
+        if (from == address(0) || to == address(0) || from == to || isFeeExempt[from] || isFeeExempt[to]) {
+            return 0;
+        }
+        return feeFor(amount);
+    }
+
     /// @dev Take the fee from every transfer (not mint/burn), unless either
     ///      side is fee-exempt, then move the net (or the full amount).
     function _update(address from, address to, uint256 value) internal override {
         require(!paused(), "LoverRiver: paused");
-        if (from != address(0) && to != address(0) && from != to && !isFeeExempt[from] && !isFeeExempt[to]) {
-            uint256 fee = feeFor(value);
-            if (fee > 0) {
-                super._update(from, feeWallet, fee);
-                value -= fee;
-            }
+        uint256 fee = _transferFee(from, to, value);
+        if (fee > 0) {
+            super._update(from, feeWallet, fee);
+            value -= fee;
         }
         super._update(from, to, value);
     }
