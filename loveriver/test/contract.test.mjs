@@ -462,18 +462,6 @@ const bobBalAfterSwap = await publicClient.readContract({ address: token, abi: a
 check('dex swap: user receives net of fee', bobBalAfterSwap === bobBalBeforeSwap + netOf(swapOut));
 
 // 12c. Property: fee floor prevents dust evasion
-// -------------------------------------------------
-// Invariants: tiny transfers that would yield 0 fee now yield at least FEE_FLOOR,
-// net + fee == gross still holds, and fee exemptions are unaffected.
-
-// Test: tiny transfer (1 wei) yields at least 1 fee floor
-const tinyAmount = 1n;
-const tinyFee = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'feeFor', args: [tinyAmount] });
-check('property: tiny transfer fee >= FEE_FLOOR', tinyFee >= 1n);
-// net + fee should equal gross for tiny amounts
-const tinyNet = tinyAmount - tinyFee;
-check('property: tiny net + fee = gross', tinyNet + tinyFee === tinyAmount);
-// 12c. Property: fee floor prevents dust evasion
 // Invariants: tiny transfers that would yield 0 fee now yield at least FEE_FLOOR,
 // net + fee == gross still holds, and fee exemptions are unaffected.
 
@@ -552,7 +540,7 @@ await publicClient.waitForTransactionReceipt({ hash: batchTransferHash });
 const batchBalAfterBob = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [bob] });
 const batchBalAfterCarol = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'balanceOf', args: [carol] });
 check('property: batch transfer with zero amount: bob unchanged', batchBalAfterBob === batchBalBeforeBob);
-check('property: batch transfer with zero amount: carol receives net of fee', batchBalAfterCarol === batchBalBeforeCarol + netOf(100n * 10n ** 18n));
+check('property: batch transfer with zero amount: carol receives full amount from exempt treasury', batchBalAfterCarol === batchBalBeforeCarol + 100n * 10n ** 18n);
 // Test: 100 wei net + fee = gross invariant
 const modAmount2 = 100n;
 const modFee2 = await publicClient.readContract({ address: token, abi: artifact.abi, functionName: 'feeFor', args: [modAmount2] });
