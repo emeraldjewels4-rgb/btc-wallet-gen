@@ -204,9 +204,18 @@ def parse_chain_id(text):
 
 
 def redact(url):
-    """Scheme and host only: an RPC path or query usually holds an API key."""
+    """Scheme, host and port only: a path, query or userinfo can hold a secret."""
     parts = urllib.parse.urlsplit(url)
-    return f"{parts.scheme}://{parts.netloc}" if parts.scheme else "(unparseable url)"
+    if not parts.scheme or not parts.hostname:
+        return "(unparseable url)"
+    host = parts.hostname
+    if ":" in host:
+        host = f"[{host}]"
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    return f"{parts.scheme}://{host}{f':{port}' if port else ''}"
 
 
 def rpc(url, timeout, method, params):

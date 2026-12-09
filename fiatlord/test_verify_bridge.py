@@ -205,5 +205,19 @@ class TestReconcileMinted(unittest.TestCase):
         self.assertEqual(fake.calls, [])
 
 
+class TestRedact(unittest.TestCase):
+    def test_userinfo_and_query_are_removed(self):
+        self.assertEqual(
+            vb.redact("https://user:secret@rpc.example/path?apikey=secret"),
+            "https://rpc.example",
+        )
+
+    def test_port_is_kept(self):
+        self.assertEqual(vb.redact("http://rpc.example:8545/key"), "http://rpc.example:8545")
+
+    def test_unparseable_url(self):
+        self.assertEqual(vb.redact("not a url"), "(unparseable url)")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
