@@ -7,6 +7,9 @@
 !/.gitattributes
 !/RUNBOOK.md
 !/MIRROR-RECORDS.md
+!/verify_bridge.py
+# Mint-log reconciliation tests, next to the verifier they cover.
+!/test_verify_bridge.py
 !/wrangler.jsonc
 !/check_sources.py
 
