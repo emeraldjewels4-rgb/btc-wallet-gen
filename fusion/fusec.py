@@ -19,7 +19,7 @@ KEYWORDS = {
     "return", "for", "in", "if", "elif", "else", "while", "match", "emit",
     "true", "false", "sum", "enumerate", "await", "skip",
 }
-UNITS = {"ether", "gwei", "wei", "LOVER"}
+UNITS = {"ether", "gwei", "wei", "LOVER", "BTC", "DOGE"}
 
 
 class Token:

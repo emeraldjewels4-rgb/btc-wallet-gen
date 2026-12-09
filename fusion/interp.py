@@ -127,6 +127,10 @@ class Interpreter:
             val = val * (10 ** 18)
         elif unit == "gwei":
             val = val * (10 ** 9)
+        elif unit == "BTC":
+            val = val * (10 ** 8)
+        elif unit == "DOGE":
+            val = val * (10 ** 8)
         elif unit in (None, "wei", "LOVER"):
             pass
         return val

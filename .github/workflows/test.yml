@@ -79,6 +79,9 @@ jobs:
         with:
           node-version: '24'
 
+      - name: Run Fusion bytecode tests
+        run: node fusion/test_bytecode.mjs
+
       - name: Generate Solidity from distribute.fuse
         run: python3 fusion/fusec.py --solidity fusion/examples/distribute.fuse > /tmp/distribute.sol
 
