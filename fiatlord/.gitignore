@@ -49,6 +49,14 @@
 !/build/web/web9999/index.html
 !/build/web/web9999/server.mjs
 !/build/web/web9999/chains.json
+!/build/web/web9999.php
+!/build/web/router.php
+!/build/web/api/
+!/build/web/api/web9999/
+!/build/web/api/web9999/config.php
+!/build/web/api/web9999/index.php
+!/build/web/api/web9999/schema.sql
+!/build/web/api/web9999/seed.sql
 
 # The maintenance pipeline, and the tests that hold its review and drift paths to
 # drafting only. A test file on its own is not coverage: each one imports the module
