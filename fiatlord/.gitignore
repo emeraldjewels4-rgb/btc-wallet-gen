@@ -6,6 +6,7 @@
 !/.gitignore
 !/.gitattributes
 !/RUNBOOK.md
+!/MIRROR-RECORDS.md
 !/wrangler.jsonc
 !/check_sources.py
 

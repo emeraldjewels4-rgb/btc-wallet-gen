@@ -13,13 +13,15 @@ hand-write, estimate, or fill in a plausible number. A placeholder is worse than
 a missing record, because it makes the mirror look complete when nothing has
 been verified.
 
-`check()` now enforces that distinction:
+`check()` enforces that distinction:
 
-- A missing file, an empty section, or a row whose address is `""`, `0x`, or
-  `0x` followed by 40+ zeros is reported as a **missing-record fault**, once per
-  record. The row's remaining fields are not scored as if they were values.
-- With no solutions recorded, supply is **not** reported as "0 within cap"
-  (which used to pass); it is reported as unverifiable.
+- A missing file, an empty section, or a placeholder address (`""`, `0x`, or
+  `0x` followed by 40 or more zeros) is reported as a **missing-record fault**.
+  A bridge row with a bad address is skipped, so its remaining fields are not
+  scored. A mined deployment or solution with a bad address is reported, but its
+  other fields are still checked.
+- With no solutions recorded, supply is reported as unverifiable, not as
+  "0 within cap".
 
 ## `build/mined.json`
 
